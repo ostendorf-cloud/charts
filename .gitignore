@@ -1,0 +1,14 @@
+# macOS
+.DS_Store
+
+# Agents
+.claude/settings.local.json
+.claude/.cc-writes/
+.claude/worktrees/
+
+# Task's scratch directory. task test:helm builds a helm plugin directory here.
+.task/
+
+# Built by helm dependency build from the file:// path of a test chart's library chart.
+test-charts/*/charts/
+test-charts/*/Chart.lock

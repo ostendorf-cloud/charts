@@ -1,0 +1,154 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+version: "3"
+
+# Shared AGENTS.md line check. The tag and the checksum move by hand together.
+# CI and a run without a terminal need --trusted-hosts github.com for the remote include.
+# The shared task reads MODE from here, so a local run and CI both fail on a long file.
+vars:
+  MODE: fail
+
+includes:
+  shared:
+    taskfile: https://github.com/ostendorf-cloud/workflows.git//taskfiles/agents-md.yaml?ref=v0.10.0
+    checksum: 9309c557cf02835bfef5932ad1c07e3d63325b0d4fa523df5b53befbc9834410
+    flatten: true
+
+# Library charts live in charts/<name>/. A library chart renders nothing on its own, so each one
+# is exercised through the application charts in test-charts/<name>/, which depend on it through a
+# file:// path. Every file in a test chart's ci/ directory is one extra values set the render and
+# lint targets cover next to the defaults. The loops skip a missing or empty directory, so the
+# targets pass until the first chart lands.
+tasks:
+  setup:
+    desc: Install the pinned toolchain
+    cmds:
+      - mise trust
+      - mise install
+
+  lint:actions:
+    desc: GitHub Actions workflow lint
+    cmds:
+      - actionlint
+
+  lint:yaml:
+    desc: YAML lint
+    cmds:
+      - yamllint .
+
+  lint:markdown:
+    desc: Markdown lint
+    cmds:
+      - markdownlint-cli2 "**/*.md"
+
+  lint:secrets:
+    desc: Secret scan over the git history
+    cmds:
+      - gitleaks git --no-banner --redact
+
+  # The license job of checks.yaml runs the same file set through the shared reusable workflow.
+  # The two lists are kept in step by hand. addlicense knows no ".tpl" extension and skips such a
+  # file without an error, so the helper files are listed but not checked. Taskfile.yaml keeps the
+  # check from running on zero files while charts/ is empty: the shared job fails on an empty set.
+  lint:license:
+    desc: License header check for the chart YAML files and the Taskfile
+    cmds:
+      - |
+        set -eu
+        files="$(
+          find . \( -path './charts/*' -o -path './test-charts/*' \) -type f \
+            \( -name '*.yaml' -o -name '*.tpl' \)
+          find . -maxdepth 1 -name Taskfile.yaml
+        )"
+        addlicense -check -c "Simon Ostendorf" -y 2026 -l apache -s=only -- ${files}
+
+  # The test charts depend on a library chart through file://, and Helm wants the dependency
+  # unpacked into the chart's charts/ directory before it lints or renders. No network is needed.
+  helm:deps:
+    desc: Build the dependencies of every test chart
+    internal: true
+    run: once
+    cmds:
+      - |
+        set -eu
+        for chart in test-charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          helm dependency build "${chart}"
+        done
+
+  lint:helm:
+    desc: Helm lint of every library chart and test chart, with each ci values set
+    deps: [helm:deps]
+    cmds:
+      - |
+        set -eu
+        for chart in charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          helm lint "${chart}"
+        done
+        for chart in test-charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          helm lint "${chart}"
+          for values in "${chart}"ci/*.yaml; do
+            [ -f "${values}" ] || continue
+            helm lint "${chart}" --values "${values}"
+          done
+        done
+
+  validate:kubeconform:
+    desc: Schema validation of every test chart render, with each ci values set
+    deps: [helm:deps]
+    cmds:
+      - |
+        set -euo pipefail
+        for chart in test-charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          helm template "${chart}" | kubeconform -strict -summary
+          for values in "${chart}"ci/*.yaml; do
+            [ -f "${values}" ] || continue
+            helm template "${chart}" --values "${values}" | kubeconform -strict -summary
+          done
+        done
+
+  # helm-unittest is a Helm plugin, and helm only finds a plugin inside HELM_PLUGINS. This builds
+  # a plugin directory holding exactly one entry, pointing at whatever mise resolved. It runs in
+  # the task, not in an install hook, because a hook fires only on a fresh install and a cached
+  # tool skips it.
+  helm:plugins:
+    desc: Link helm-unittest into a plugin directory helm can read
+    internal: true
+    run: once
+    cmds:
+      - |
+        set -eu
+        rm -rf .task/helm-plugins
+        mkdir -p .task/helm-plugins
+        dir="$(mise where 'github:helm-unittest/helm-unittest')"
+        ln -s "${dir}" .task/helm-plugins/unittest
+
+  test:helm:
+    desc: Helm unit tests of every test chart
+    deps: [helm:deps, helm:plugins]
+    env:
+      HELM_PLUGINS: .task/helm-plugins
+    cmds:
+      - |
+        set -eu
+        for chart in test-charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          helm unittest "${chart}"
+        done
+
+  check:
+    desc: Every check, one after another
+    cmds:
+      - task: lint:actions
+      - task: lint:yaml
+      - task: lint:markdown
+      - task: lint:agents-md
+      - task: lint:license
+      - task: lint:helm
+      - task: validate:kubeconform
+      - task: test:helm
+      - task: lint:secrets
