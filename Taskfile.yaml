@@ -56,7 +56,11 @@ tasks:
     cmds:
       - |
         set -eu
-        files="$(find . -path './charts/*' -type f \( -name '*.yaml' -o -name '*.tpl' \); find . -maxdepth 1 -name Taskfile.yaml)"
+        files="$(
+          find . \( -path './charts/*' -o -path './test-charts/*' \) -type f \
+            \( -name '*.yaml' -o -name '*.tpl' \)
+          find . -maxdepth 1 -name Taskfile.yaml
+        )"
         addlicense -check -c "Simon Ostendorf" -y 2026 -l apache -s=only -- ${files}
 
   # The test charts depend on a library chart through file://, and Helm wants the dependency

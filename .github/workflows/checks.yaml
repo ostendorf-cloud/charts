@@ -86,7 +86,7 @@ jobs:
       copyright-holder: Simon Ostendorf
       year: "2026"
       find-commands: |
-        find . -path "./charts/*" -type f \( -name "*.yaml" -o -name "*.tpl" \)
+        find . \( -path "./charts/*" -o -path "./test-charts/*" \) -type f \( -name "*.yaml" -o -name "*.tpl" \)
         find . -maxdepth 1 -name Taskfile.yaml
 
   renovate-config:

@@ -40,6 +40,8 @@ task check
 ## Workflows
 
 - `checks.yaml` runs one job per task. `dco.yaml` and `codeql.yaml` call the shared workflows.
+- The `license` job checks the header of every YAML file under `charts/` and `test-charts/` and of
+  `Taskfile.yaml`. addlicense skips `.tpl` files, so a helper file carries no checked header.
 - `release.yaml` runs release-me, `renovate.yaml` runs Renovate. Both use the apps of the organisation.
 - Every `task` call in CI passes `--trusted-hosts github.com`, because of the remote include.
 - No `docs/adr` or `docs/concepts` exists until a record needs one.

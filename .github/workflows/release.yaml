@@ -16,9 +16,9 @@ jobs:
   release:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    # Every write uses the release app token, so GITHUB_TOKEN stays read only.
     permissions:
-      contents: write
-      pull-requests: write
+      contents: read
     # The label list is release-me.yaml's defaults, spelled out: the condition
     # cannot read the configuration.
     if: >-

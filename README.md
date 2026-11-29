@@ -6,7 +6,7 @@ Shared Helm library charts of the ostendorf.cloud projects.
 
 - Holds library charts: named templates that application charts include instead of copying.
 - Lints, renders and unit tests each library chart through a test chart that depends on it.
-- Releases each chart through release-me.
+- Releases through release-me. The first library chart adds its `Chart.yaml` to `release-me.yaml`.
 
 ## Install
 
