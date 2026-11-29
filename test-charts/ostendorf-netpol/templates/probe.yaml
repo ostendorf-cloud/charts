@@ -1,0 +1,35 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+Renders a NetworkPolicy straight from the probe values, so a test hands every helper any input
+and reaches every render-time failure. Off by default, never part of an installation.
+
+probe.targets   egress rules: key, to, port, protocol
+probe.ingress   ingress rules: from, port, protocol. Absent means no ingress argument.
+probe.guard     port, allowed and switch of the guard, run over probe.targets
+*/}}
+{{- if .Values.probe.enabled }}
+{{- $probe := .Values.probe }}
+{{- with $probe.guard }}
+{{- include "ostendorf-netpol.guardPortOnly" (dict "rules" $probe.targets "port" .port "allowed" .allowed "switch" .switch) }}
+{{- end }}
+{{- $egress := list }}
+{{- range $probe.targets }}
+{{- $egress = append $egress (include "ostendorf-netpol.egressRule" . | fromYaml) }}
+{{- end }}
+{{- $args := dict
+  "context" .
+  "name" $probe.name
+  "labels" (dict "app.kubernetes.io/component" "probe")
+  "selectorLabels" $probe.selectorLabels
+  "egress" $egress }}
+{{- if hasKey $probe "ingress" }}
+{{- $ingress := list }}
+{{- range $probe.ingress }}
+{{- $ingress = append $ingress (include "ostendorf-netpol.ingressRule" . | fromYaml) }}
+{{- end }}
+{{- $_ := set $args "ingress" $ingress }}
+{{- end }}
+{{ include "ostendorf-netpol.policy" $args }}
+{{- end }}

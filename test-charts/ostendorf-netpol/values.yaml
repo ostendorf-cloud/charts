@@ -1,0 +1,54 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# A stand-in for an application chart that adopts ostendorf-netpol. Its pod does nothing: the
+# chart exists so the library renders, lints, unit tests and installs.
+
+image:
+  repository: registry.k8s.io/pause
+  tag: "3.10"
+
+# The port a Service would expose. The ingress rule opens it.
+service:
+  port: 8080
+
+# The store target always opens its port. The mail target opens its port only while enabled.
+store:
+  port: 6379
+mail:
+  enabled: false
+  port: 587
+# While false, no rule may open port 443 to any destination, the case the guard exists for.
+webhook:
+  allowPublic: false
+
+# The contract of the library, copied from charts/ostendorf-netpol/networkpolicy.values.yaml.
+networkPolicy:
+  enabled: true
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  store:
+    to: []
+  mail:
+    to: []
+  # The chart's own ingress choice. none is an egress only policy, deny admits nothing, http opens
+  # service.port to the peers in "from", or to any source while "from" is empty.
+  ingress:
+    mode: none
+    from: []
+  extraIngress: []
+  extraEgress: []
+
+# The probe renders a NetworkPolicy straight from these values, so a test can hand every helper any
+# input. Off by default, and a test chart concern only.
+probe:
+  enabled: false
+  name: probe
+  selectorLabels: {}
+  targets: []

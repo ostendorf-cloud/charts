@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# A chart that passes an empty ingress list: the policy limits ingress and egress and admits no
+# ingress at all.
+networkPolicy:
+  ingress:
+    mode: deny
