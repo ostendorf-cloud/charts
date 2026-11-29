@@ -67,10 +67,16 @@ Called with a dict:
   "port"    the guarded port
   "allowed" the value of the switch that lets that port open, false while the port is blocked
   "switch"  the full name of that switch, for the message
+"allowed" must be a boolean: a string such as "false" is truthy, so it fails the render.
 The helper renders nothing. A rule on another port, a rule with a destination and an allowed port
-all pass. Call it inside the "if networkPolicy.enabled" block of the chart.
+all pass. It checks only the rules passed to it, and compares port numbers as text, so a port only
+rule in extraEgress or a named port such as https gets past it. Call it inside the policy block of
+the chart.
 */}}
 {{- define "ostendorf-netpol.guardPortOnly" -}}
+{{- if not (kindIs "bool" .allowed) -}}
+{{- fail (printf "ostendorf-netpol.guardPortOnly needs a boolean for allowed, got %s: a string such as \"false\" is truthy and would switch the guard off." (kindOf .allowed)) -}}
+{{- end -}}
 {{- if not .allowed -}}
 {{- $guard := . -}}
 {{- range .rules -}}
@@ -89,7 +95,7 @@ The NetworkPolicy of a chart. Called with a dict:
   "selectorLabels" a dict of the labels that select the pods, never empty
   "egress"         a list of the chart's own egress rules, default empty
   "ingress"        a list of the chart's own ingress rules, optional, see below
-Renders nothing while networkPolicy.enabled is false.
+Renders nothing while networkPolicy.enabled is false. A missing "enabled" key counts as true.
 
 The DNS rule comes first, then "egress", then networkPolicy.extraEgress as it is. Egress is always
 a policy type. Ingress is a policy type only when the chart passes an "ingress" list, empty or
@@ -98,7 +104,7 @@ The rules of "ingress" come first, then networkPolicy.extraIngress as it is.
 */}}
 {{- define "ostendorf-netpol.policy" -}}
 {{- $np := .context.Values.networkPolicy | default dict -}}
-{{- if $np.enabled -}}
+{{- if or (not (hasKey $np "enabled")) $np.enabled -}}
 {{- if not .name -}}
 {{- fail "ostendorf-netpol.policy needs a name." -}}
 {{- end -}}

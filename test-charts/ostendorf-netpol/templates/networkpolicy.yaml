@@ -6,8 +6,8 @@ How an application chart adopts the library: it keeps its own target list and po
 turns each target into a rule with the helpers, guards the port another switch blocks and hands
 the rules to the policy skeleton.
 */}}
-{{- if .Values.networkPolicy.enabled }}
 {{- $np := .Values.networkPolicy }}
+{{- if or (not (hasKey $np "enabled")) $np.enabled }}
 {{- $targets := list (dict "key" "store" "to" $np.store.to "port" .Values.store.port) }}
 {{- if .Values.mail.enabled }}
 {{- $targets = append $targets (dict "key" "mail" "to" $np.mail.to "port" .Values.mail.port) }}

@@ -61,9 +61,14 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
 
 - `rules` is a list of dicts with `key` (the target name), `to` (its peer list) and `port`.
 - `port` is the guarded port, `allowed` is the value of the switch that lets it open, `switch` is the switch name.
+- `allowed` must be a boolean. Any other kind, such as the string `"false"`, fails the render.
 - The helper fails when `allowed` is false and a rule on `port` has an empty `to`.
   The message names `networkPolicy.<key>.to` and the switch.
-- Call it inside the `if .Values.networkPolicy.enabled` block of the chart.
+- The guard checks only the `rules` passed to it, and it compares port numbers.
+  A port only rule for that port in `extraEgress` gets past it.
+  So does a rule on a named port such as `https`.
+- Call it inside the policy block of the chart, after the `enabled` check shown below.
+- A missing `networkPolicy.enabled` key counts as `true`. Test the key as the example below does.
 
 ### policy
 
@@ -80,8 +85,9 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
 2. Write `templates/networkpolicy.yaml` and keep the target list and the port derivation in the chart.
 
 ```yaml
-{{- if .Values.networkPolicy.enabled }}
-{{- $targets := list (dict "key" "store" "to" .Values.networkPolicy.store.to "port" .Values.config.store.port) }}
+{{- $np := .Values.networkPolicy }}
+{{- if or (not (hasKey $np "enabled")) $np.enabled }}
+{{- $targets := list (dict "key" "store" "to" $np.store.to "port" .Values.config.store.port) }}
 {{- include "ostendorf-netpol.guardPortOnly" (dict "rules" $targets "port" 443 "allowed" .Values.webhook.allowPublic "switch" "webhook.allowPublic") }}
 {{- $egress := list }}
 {{- range $targets }}

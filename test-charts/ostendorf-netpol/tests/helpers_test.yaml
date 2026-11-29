@@ -261,6 +261,22 @@ tests:
             no destination it lets the pod reach every host on that port, which cancels
             feature.public=false. Set networkPolicy.relay.to, or set feature.public=true.
 
+  - it: guardPortOnly fails when allowed is a string
+    set:
+      probe:
+        targets:
+          - key: relay
+            port: 443
+        guard:
+          port: 443
+          allowed: "false"
+          switch: feature.public
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            ostendorf-netpol.guardPortOnly needs a boolean for allowed, got string: a string such
+            as "false" is truthy and would switch the guard off.
+
   # ostendorf-netpol.policy
   - it: policy renders the name, the labels and the selector it is given
     set:
@@ -383,6 +399,14 @@ tests:
     asserts:
       - hasDocuments:
           count: 0
+
+  - it: policy renders while networkPolicy.enabled is missing
+    set:
+      networkPolicy:
+        enabled: null
+    asserts:
+      - isKind:
+          of: NetworkPolicy
 
   - it: policy fails without a name
     set:
