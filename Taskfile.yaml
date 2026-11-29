@@ -1,3 +1,6 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
 version: "3"
 
 # Shared AGENTS.md line check. The tag and the checksum move by hand together.
@@ -43,6 +46,18 @@ tasks:
     desc: Secret scan over the git history
     cmds:
       - gitleaks git --no-banner --redact
+
+  # The license job of checks.yaml runs the same file set through the shared reusable workflow.
+  # The two lists are kept in step by hand. addlicense knows no ".tpl" extension and skips such a
+  # file without an error, so the helper files are listed but not checked. Taskfile.yaml keeps the
+  # check from running on zero files while charts/ is empty: the shared job fails on an empty set.
+  lint:license:
+    desc: License header check for the chart YAML files and the Taskfile
+    cmds:
+      - |
+        set -eu
+        files="$(find . -path './charts/*' -type f \( -name '*.yaml' -o -name '*.tpl' \); find . -maxdepth 1 -name Taskfile.yaml)"
+        addlicense -check -c "Simon Ostendorf" -y 2026 -l apache -s=only -- ${files}
 
   # The test charts depend on a library chart through file://, and Helm wants the dependency
   # unpacked into the chart's charts/ directory before it lints or renders. No network is needed.
@@ -128,6 +143,7 @@ tasks:
       - task: lint:yaml
       - task: lint:markdown
       - task: lint:agents-md
+      - task: lint:license
       - task: lint:helm
       - task: validate:kubeconform
       - task: test:helm
