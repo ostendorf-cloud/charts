@@ -1,0 +1,38 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The shared networkPolicy values. A chart copies this block into its own values.yaml and adds a
+# "to" list for each target it opens a port to. No helper reads this file: Helm would merge a
+# values.yaml of the library into every consumer under a key of its own, so the defaults live here.
+#
+# A NetworkPolicy that denies all egress except the rules below. On by default.
+networkPolicy:
+  enabled: true
+
+  # Where DNS lookups go, port 53 over UDP and TCP. The default is CoreDNS as most distributions
+  # label it, the pods labelled k8s-app=kube-dns in kube-system. Override it when the cluster
+  # resolves differently, for example a node local DNS cache. Must not be empty.
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+
+  # One block per target the chart opens a port to. Each entry of "to" is a NetworkPolicy peer: a
+  # podSelector, a namespaceSelector, both, or an ipBlock. Empty opens the port to any
+  # destination. For example the pods of an in-cluster Valkey:
+  #   store:
+  #     to:
+  #       - podSelector:
+  #           matchLabels:
+  #             app.kubernetes.io/name: valkey
+  # store:
+  #   to: []
+
+  # Further rules in NetworkPolicy rule syntax, appended as they are. Any extraIngress makes
+  # Ingress a policy type of the policy.
+  extraIngress: []
+  extraEgress: []

@@ -1,0 +1,380 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: policy of an adopting chart
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  - it: renders one policy by default, named after the release and selecting the pods of the release
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-netpol
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: ostendorf-netpol
+            app.kubernetes.io/instance: RELEASE-NAME
+      - notExists:
+          path: metadata.namespace
+
+  - it: renders nothing once the policy is switched off
+    set:
+      networkPolicy:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: limits egress only by default
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+      - notExists:
+          path: spec.ingress
+
+  - it: opens DNS first, on UDP and TCP 53, to CoreDNS
+    asserts:
+      - equal:
+          path: spec.egress[0]
+          value:
+            to:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: kube-system
+                podSelector:
+                  matchLabels:
+                    k8s-app: kube-dns
+            ports:
+              - protocol: UDP
+                port: 53
+              - protocol: TCP
+                port: 53
+
+  - it: replaces the default DNS destination instead of adding to it
+    set:
+      networkPolicy:
+        dns:
+          to:
+            - ipBlock:
+                cidr: 169.254.20.10/32
+    asserts:
+      - equal:
+          path: spec.egress[0].to
+          value:
+            - ipBlock:
+                cidr: 169.254.20.10/32
+
+  - it: opens only the store port, to any destination, while store.to is empty
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+      - equal:
+          path: spec.egress[1]
+          value:
+            ports:
+              - protocol: TCP
+                port: 6379
+      - notExists:
+          path: spec.egress[1].to
+
+  - it: narrows the store rule to a populated peer list
+    set:
+      networkPolicy:
+        store:
+          to:
+            - podSelector:
+                matchLabels:
+                  app: valkey
+            - ipBlock:
+                cidr: 192.168.10.0/24
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - podSelector:
+                  matchLabels:
+                    app: valkey
+              - ipBlock:
+                  cidr: 192.168.10.0/24
+            ports:
+              - protocol: TCP
+                port: 6379
+
+  - it: follows the port the chart derives
+    set:
+      store:
+        port: 6380
+    asserts:
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 6380
+
+  - it: opens the mail port only while mail is on
+    set:
+      mail:
+        enabled: true
+        port: 465
+      networkPolicy:
+        mail:
+          to:
+            - ipBlock:
+                cidr: 203.0.113.0/24
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 203.0.113.0/24
+            ports:
+              - protocol: TCP
+                port: 465
+
+  - it: opens no mail rule while mail is off, even with a destination set
+    set:
+      networkPolicy:
+        mail:
+          to:
+            - ipBlock:
+                cidr: 203.0.113.0/24
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: appends extraEgress as it is, after the chart's own rules
+    set:
+      networkPolicy:
+        extraEgress:
+          - to:
+              - podSelector:
+                  matchLabels:
+                    app: collector
+            ports:
+              - protocol: TCP
+                port: 4317
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - podSelector:
+                  matchLabels:
+                    app: collector
+            ports:
+              - protocol: TCP
+                port: 4317
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+
+  - it: appends extraIngress as it is and makes Ingress a policy type
+    set:
+      networkPolicy:
+        extraIngress:
+          - from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: monitoring
+            ports:
+              - protocol: TCP
+                port: 9090
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+      - equal:
+          path: spec.ingress[0]
+          value:
+            from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: monitoring
+            ports:
+              - protocol: TCP
+                port: 9090
+
+  - it: denies all ingress when the chart passes an empty ingress list
+    set:
+      networkPolicy:
+        ingress:
+          mode: deny
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - notExists:
+          path: spec.ingress
+
+  - it: admits the service port from any source while the ingress peer list is empty
+    set:
+      networkPolicy:
+        ingress:
+          mode: http
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - protocol: TCP
+                  port: 8080
+
+  - it: admits the service port from the named peers only, before extraIngress
+    set:
+      networkPolicy:
+        ingress:
+          mode: http
+          from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: ingress-nginx
+        extraIngress:
+          - ports:
+              - protocol: TCP
+                port: 9090
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 2
+      - equal:
+          path: spec.ingress[0]
+          value:
+            from:
+              - namespaceSelector:
+                  matchLabels:
+                    kubernetes.io/metadata.name: ingress-nginx
+            ports:
+              - protocol: TCP
+                port: 8080
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 9090
+
+  - it: opens no public rule while the webhook switch is off
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 2
+
+  - it: opens 443 to public addresses only once the webhook switch is on
+    set:
+      webhook:
+        allowPublic: true
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[2]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 0.0.0.0/0
+                  except:
+                    - 10.0.0.0/8
+                    - 172.16.0.0/12
+                    - 192.168.0.0/16
+            ports:
+              - protocol: TCP
+                port: 443
+
+  - it: fails without a DNS destination
+    set:
+      networkPolicy:
+        dns:
+          to: []
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.dns.to must name where DNS runs: an egress policy with no DNS rule
+            stops every lookup.
+
+  - it: fails when the store rule opens 443 to any destination and the webhook block is on
+    set:
+      store:
+        port: 443
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.store.to must name the destination: its rule opens port 443, and with
+            no destination it lets the pod reach every host on that port, which cancels
+            webhook.allowPublic=false. Set networkPolicy.store.to, or set webhook.allowPublic=true.
+
+  - it: fails when the mail rule opens 443 to any destination and the webhook block is on
+    set:
+      mail:
+        enabled: true
+        port: 443
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.mail.to must name the destination: its rule opens port 443, and with
+            no destination it lets the pod reach every host on that port, which cancels
+            webhook.allowPublic=false. Set networkPolicy.mail.to, or set webhook.allowPublic=true.
+
+  - it: passes the store rule on 443 once it names a destination
+    set:
+      store:
+        port: 443
+      networkPolicy:
+        store:
+          to:
+            - ipBlock:
+                cidr: 198.51.100.0/24
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            to:
+              - ipBlock:
+                  cidr: 198.51.100.0/24
+            ports:
+              - protocol: TCP
+                port: 443
+
+  - it: passes the store rule on 443 to any destination once the webhook switch is on
+    set:
+      store:
+        port: 443
+      webhook:
+        allowPublic: true
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            ports:
+              - protocol: TCP
+                port: 443
+
+  - it: skips the guard while the policy is off
+    set:
+      store:
+        port: 443
+      networkPolicy:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0

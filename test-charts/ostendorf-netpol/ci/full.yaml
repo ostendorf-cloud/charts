@@ -1,0 +1,42 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every target set, the public rule on, an ingress rule and both extra lists. Lint, the schema check
+# and the kind install test run it next to the defaults.
+mail:
+  enabled: true
+  port: 587
+webhook:
+  allowPublic: true
+networkPolicy:
+  store:
+    to:
+      - podSelector:
+          matchLabels:
+            app.kubernetes.io/name: valkey
+  mail:
+    to:
+      - ipBlock:
+          cidr: 203.0.113.0/24
+  ingress:
+    mode: http
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: ingress-nginx
+  extraIngress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: monitoring
+      ports:
+        - protocol: TCP
+          port: 9090
+  extraEgress:
+    - to:
+        - podSelector:
+            matchLabels:
+              app.kubernetes.io/name: collector
+      ports:
+        - protocol: TCP
+          port: 4317

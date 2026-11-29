@@ -1,0 +1,417 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: helpers of the library
+templates:
+  - templates/probe.yaml
+set:
+  probe:
+    enabled: true
+    selectorLabels:
+      app.kubernetes.io/name: probe
+tests:
+  - it: renders nothing while the probe is off
+    set:
+      probe:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  # ostendorf-netpol.egressRule
+  - it: egressRule renders a numeric string port as a number
+    set:
+      probe:
+        targets:
+          - key: store
+            port: "6379"
+    asserts:
+      - equal:
+          path: spec.egress[1]
+          value:
+            ports:
+              - protocol: TCP
+                port: 6379
+
+  - it: egressRule keeps a named port as a string
+    set:
+      probe:
+        targets:
+          - key: web
+            port: http
+    asserts:
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: http
+
+  - it: egressRule takes the protocol of the target
+    set:
+      probe:
+        targets:
+          - key: syslog
+            port: 514
+            protocol: UDP
+    asserts:
+      - equal:
+          path: spec.egress[1].ports
+          value:
+            - protocol: UDP
+              port: 514
+
+  - it: egressRule leaves the to key out of a rule with an empty peer list
+    set:
+      probe:
+        targets:
+          - key: store
+            port: 6379
+            to: []
+    asserts:
+      - notExists:
+          path: spec.egress[1].to
+
+  - it: egressRule keeps every peer of a populated list
+    set:
+      probe:
+        targets:
+          - key: store
+            port: 6379
+            to:
+              - podSelector:
+                  matchLabels:
+                    app: valkey
+              - ipBlock:
+                  cidr: 192.0.2.0/24
+    asserts:
+      - lengthEqual:
+          path: spec.egress[1].to
+          count: 2
+
+  - it: egressRule fails without a port
+    set:
+      probe:
+        targets:
+          - key: store
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            ostendorf-netpol.egressRule needs a port: a rule without one would open every port.
+
+  # ostendorf-netpol.ingressRule
+  - it: ingressRule leaves the from key out of a rule with an empty peer list
+    set:
+      probe:
+        ingress:
+          - port: 8080
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - protocol: TCP
+                  port: 8080
+
+  - it: ingressRule narrows the rule to a populated peer list and takes the protocol
+    set:
+      probe:
+        ingress:
+          - port: 5353
+            protocol: UDP
+            from:
+              - podSelector:
+                  matchLabels:
+                    app: resolver
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app: resolver
+              ports:
+                - protocol: UDP
+                  port: 5353
+
+  - it: ingressRule fails without a port
+    set:
+      probe:
+        ingress:
+          - from:
+              - podSelector:
+                  matchLabels:
+                    app: resolver
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            ostendorf-netpol.ingressRule needs a port: a rule without one would open every port.
+
+  # ostendorf-netpol.dnsRule, through the policy
+  - it: dnsRule opens UDP and TCP 53 to the destination of networkPolicy.dns.to
+    set:
+      networkPolicy:
+        dns:
+          to:
+            - podSelector:
+                matchLabels:
+                  app: dns-cache
+    asserts:
+      - equal:
+          path: spec.egress[0]
+          value:
+            to:
+              - podSelector:
+                  matchLabels:
+                    app: dns-cache
+            ports:
+              - protocol: UDP
+                port: 53
+              - protocol: TCP
+                port: 53
+
+  - it: dnsRule fails on an empty destination list
+    set:
+      networkPolicy:
+        dns:
+          to: []
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.dns.to must name where DNS runs: an egress policy with no DNS rule
+            stops every lookup.
+
+  # ostendorf-netpol.guardPortOnly
+  - it: guardPortOnly fails on a rule that opens the guarded port to any destination
+    set:
+      probe:
+        targets:
+          - key: relay
+            port: "443"
+        guard:
+          port: 443
+          allowed: false
+          switch: feature.public
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.relay.to must name the destination: its rule opens port 443, and with
+            no destination it lets the pod reach every host on that port, which cancels
+            feature.public=false. Set networkPolicy.relay.to, or set feature.public=true.
+
+  - it: guardPortOnly passes a rule that names its destination
+    set:
+      probe:
+        targets:
+          - key: relay
+            port: 443
+            to:
+              - ipBlock:
+                  cidr: 198.51.100.0/24
+        guard:
+          port: 443
+          allowed: false
+          switch: feature.public
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+
+  - it: guardPortOnly passes a rule on another port
+    set:
+      probe:
+        targets:
+          - key: store
+            port: 6379
+        guard:
+          port: 443
+          allowed: false
+          switch: feature.public
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+
+  - it: guardPortOnly passes the guarded port once the switch allows it
+    set:
+      probe:
+        targets:
+          - key: relay
+            port: 443
+        guard:
+          port: 443
+          allowed: true
+          switch: feature.public
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+
+  - it: guardPortOnly names the failing target among several
+    set:
+      probe:
+        targets:
+          - key: store
+            port: 6379
+          - key: relay
+            port: 443
+        guard:
+          port: 443
+          allowed: false
+          switch: feature.public
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.relay.to must name the destination: its rule opens port 443, and with
+            no destination it lets the pod reach every host on that port, which cancels
+            feature.public=false. Set networkPolicy.relay.to, or set feature.public=true.
+
+  - it: guardPortOnly fails when allowed is a string
+    set:
+      probe:
+        targets:
+          - key: relay
+            port: 443
+        guard:
+          port: 443
+          allowed: "false"
+          switch: feature.public
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            ostendorf-netpol.guardPortOnly needs a boolean for allowed, got string: a string such
+            as "false" is truthy and would switch the guard off.
+
+  # ostendorf-netpol.policy
+  - it: policy renders the name, the labels and the selector it is given
+    set:
+      probe:
+        name: web
+        selectorLabels:
+          app.kubernetes.io/name: web
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: web
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/component: probe
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: web
+
+  - it: policy puts the DNS rule, the chart's rules and extraEgress in that order
+    set:
+      probe:
+        targets:
+          - key: store
+            port: 6379
+      networkPolicy:
+        extraEgress:
+          - ports:
+              - protocol: TCP
+                port: 4317
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 3
+      - equal:
+          path: spec.egress[0].ports[0].port
+          value: 53
+      - equal:
+          path: spec.egress[1].ports[0].port
+          value: 6379
+      - equal:
+          path: spec.egress[2].ports[0].port
+          value: 4317
+
+  - it: policy renders only the DNS rule for a chart without targets
+    asserts:
+      - lengthEqual:
+          path: spec.egress
+          count: 1
+
+  - it: policy limits egress only without an ingress argument
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+      - notExists:
+          path: spec.ingress
+
+  - it: policy adds Ingress for an empty ingress list and renders no ingress rule
+    set:
+      probe:
+        ingress: []
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - notExists:
+          path: spec.ingress
+
+  - it: policy appends extraIngress after the ingress rules of the chart
+    set:
+      probe:
+        ingress:
+          - port: 8080
+      networkPolicy:
+        extraIngress:
+          - ports:
+              - protocol: TCP
+                port: 9090
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - lengthEqual:
+          path: spec.ingress
+          count: 2
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 9090
+
+  - it: policy adds Ingress when only extraIngress holds rules
+    set:
+      networkPolicy:
+        extraIngress:
+          - ports:
+              - protocol: TCP
+                port: 9090
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - lengthEqual:
+          path: spec.ingress
+          count: 1
+
+  - it: policy renders nothing while networkPolicy.enabled is false
+    set:
+      networkPolicy:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: policy renders while networkPolicy.enabled is missing
+    set:
+      networkPolicy:
+        enabled: null
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+
+  - it: policy fails without a name
+    set:
+      probe:
+        name: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: ostendorf-netpol.policy needs a name.

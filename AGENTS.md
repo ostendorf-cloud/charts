@@ -7,8 +7,10 @@ The global baseline already applies here and is not repeated below.
 
 ## Layout
 
-- `charts/<name>/` is one library chart: `Chart.yaml` with `type: library`, `values.yaml`,
+- `charts/<name>/` is one library chart: `Chart.yaml` with `type: library`,
   `templates/` with only `_*.tpl` helper files, and its own `README.md`.
+- A library chart has no `values.yaml` or `values.schema.json`, because Helm merges and validates a dependency's
+  own. Shared values live beside it as `<topic>.values.yaml` and `<topic>.schema.json`, and a consumer copies them.
 - `test-charts/<name>/` is an application chart that depends on `charts/<name>/` through a
   `file://../../charts/<name>` dependency. A library chart renders nothing alone, so this is
   where it is linted, rendered and unit tested.
@@ -35,16 +37,33 @@ task check
 - Every helper has a helm-unittest case in a test chart, and every render-time `fail` has a
   must-fail case. See `helm-chart`.
 - A chart's `Chart.yaml` version and its changelog belong to release-me. Never edit them by hand.
-- A published chart is an OCI artifact on ghcr. The publish job arrives with the first library chart.
+- A published chart is an OCI artifact on ghcr. `publish.yaml` pushes `charts/ostendorf-netpol` on a published release.
+- Open: the ghcr package of `charts/ostendorf-netpol` needs the repository name and package permission of
+  infrastructure issue 8. Until then the push fails. Never change settings from here.
+
+## NetworkPolicy contract
+
+- `ostendorf-netpol` is the NetworkPolicy library. A policy is on by default in every chart that adopts it.
+- Values: `networkPolicy.enabled` (true), `networkPolicy.dns.to` (raw peers, CoreDNS default, never empty),
+  `networkPolicy.<target>.to` (raw peers, empty opens the port only), `networkPolicy.extraIngress` and `extraEgress`.
+- A render fails only where an empty `to` would reopen a port that another switch blocks, through `guardPortOnly`.
+- Egress is always a policy type. `Ingress` joins when the chart passes an `ingress` list or `extraIngress` has rules.
+- A chart keeps its own target list and port derivation. The README of the chart shows how to adopt it.
+- The concept and its decisions are in `docs/concepts/ostendorf-netpol.md`.
 
 ## Workflows
 
 - `checks.yaml` runs one job per task. `dco.yaml` and `codeql.yaml` call the shared workflows.
+- `chart-install` runs `scripts/test-chart-install.sh`: every test chart in a kind cluster with
+  `helm install --wait`, once per `ci/*.yaml` values set. It needs Docker and is not part of `task check`.
 - The `license` job checks the header of every YAML file under `charts/` and `test-charts/` and of
-  `Taskfile.yaml`.
+  `Taskfile.yaml`. A template file under `test-charts/` carries the header inside a Go template comment.
 - `release.yaml` runs release-me, `renovate.yaml` runs Renovate. Both use the apps of the organisation.
+- `publish.yaml` pushes the packaged `charts/ostendorf-netpol` to ghcr when a release is published.
+  A second library chart needs its own step there.
 - Every `task` call in CI passes `--trusted-hosts github.com`, because of the remote include.
-- No `docs/adr` or `docs/concepts` exists until a record needs one.
+- A new library chart adds its `Chart.yaml` to `release-me.yaml` with the helm updater.
+- No `docs/adr` exists until a record needs one. Concept docs are under `docs/concepts`.
 
 ## Deviations
 

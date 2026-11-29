@@ -1,0 +1,20 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: ostendorf-netpol
+description: >-
+  Named templates for a NetworkPolicy that is on by default: egress and ingress rules, DNS, a
+  guard against a port that opens too wide, and the policy skeleton.
+type: library
+# version is stamped by release-me on every release, see release-me.yaml.
+version: 0.1.0
+home: https://github.com/ostendorf-cloud/charts
+sources:
+  - https://github.com/ostendorf-cloud/charts
+maintainers:
+  - name: Simon Ostendorf
+    email: github@simon-ostendorf.de
+keywords:
+  - networkpolicy
+  - library

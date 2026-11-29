@@ -1,0 +1,18 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Apart from helpers_test.yaml: Helm merges maps key by key, so a test cannot empty a map that the
+# suite filled. This suite leaves probe.selectorLabels at its empty default.
+suite: policy selector
+templates:
+  - templates/probe.yaml
+set:
+  probe:
+    enabled: true
+tests:
+  - it: policy fails on an empty pod selector
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            ostendorf-netpol.policy needs selectorLabels: an empty selector would select every pod
+            of the namespace.
