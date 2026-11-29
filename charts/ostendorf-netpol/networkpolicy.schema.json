@@ -1,0 +1,61 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ostendorf-netpol values",
+  "description": "The shared networkPolicy values. A chart copies the networkPolicy property and the peers and target definitions into its own values.schema.json, adds one property per target it opens a port to, each as a $ref to #/definitions/target, and then sets additionalProperties to false on networkPolicy.",
+  "type": "object",
+  "properties": {
+    "networkPolicy": {
+      "type": "object",
+      "description": "A NetworkPolicy that denies all egress except the rules of the chart. On by default.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "dns": {
+          "type": "object",
+          "description": "Where DNS runs, port 53 over UDP and TCP. An empty list fails the render, see the README.",
+          "properties": { "to": { "$ref": "#/definitions/peers" } },
+          "additionalProperties": false
+        },
+        "extraIngress": {
+          "type": "array",
+          "description": "Further ingress rules in NetworkPolicy ingress rule syntax, appended as they are.",
+          "items": { "type": "object" }
+        },
+        "extraEgress": {
+          "type": "array",
+          "description": "Further egress rules in NetworkPolicy egress rule syntax, appended as they are.",
+          "items": { "type": "object" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "target": {
+      "type": "object",
+      "description": "One target the chart opens a port to. An empty to opens the port to any destination.",
+      "properties": { "to": { "$ref": "#/definitions/peers" } },
+      "additionalProperties": false
+    },
+    "peers": {
+      "type": "array",
+      "description": "NetworkPolicy peers. An empty peer would match every destination, so each needs a selector or an ipBlock.",
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "podSelector": { "type": "object" },
+          "namespaceSelector": { "type": "object" },
+          "ipBlock": {
+            "type": "object",
+            "required": ["cidr"],
+            "properties": {
+              "cidr": { "type": "string", "minLength": 1 },
+              "except": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

@@ -2,6 +2,10 @@ initial-version: 0.1.0
 # Below 1.0.0 a breaking change bumps the minor, so the major stays a deliberate decision.
 bump-minor-pre-major: true
 hidden-types: [chore, docs, ci, style, refactor, test, build]
-# One root component for now. The first library chart adds its Chart.yaml under "files" with the
-# helm updater, and a split into one component per chart happens only when charts are released
-# separately.
+# One root component: every library chart of this repository is released together and carries the
+# release version as its own. A split into one component per chart happens only when charts are
+# released separately. Each library chart adds its Chart.yaml here with the helm updater. A library
+# chart has no appVersion.
+files:
+  - path: charts/ostendorf-netpol/Chart.yaml
+    updater: helm
