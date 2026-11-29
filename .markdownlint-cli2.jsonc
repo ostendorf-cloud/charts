@@ -1,0 +1,18 @@
+{
+  // .task holds Task's scratch output, including the helm-unittest plugin Task links in.
+  // Its own README is not ours to lint.
+  "ignores": [
+    ".claude/worktrees/**",
+    ".task/**",
+    "**/node_modules/**",
+    "**/CHANGELOG.md",
+    "**/CLAUDE.md"
+  ],
+  "config": {
+    "MD013": {
+      "line_length": 120,
+      "tables": false,
+      "code_blocks": false
+    }
+  }
+}
