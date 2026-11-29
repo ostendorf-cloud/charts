@@ -140,6 +140,13 @@ tasks:
           helm unittest "${chart}"
         done
 
+  # CI only: not part of "check", because it needs a container engine for kind. The cluster is
+  # deleted on every exit, see scripts/test-chart-install.sh.
+  test:chart-install:
+    desc: Install every test chart into a kind cluster and check the NetworkPolicy of each release
+    cmds:
+      - scripts/test-chart-install.sh
+
   check:
     desc: Every check, one after another
     cmds:
