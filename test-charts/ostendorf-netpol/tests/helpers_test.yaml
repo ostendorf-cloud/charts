@@ -145,6 +145,91 @@ tests:
           errorMessage: >-
             ostendorf-netpol.ingressRule needs a port: a rule without one would open every port.
 
+  # ostendorf-netpol.scraperRule
+  - it: scraperRule admits TCP 8081 from the peers it is given
+    set:
+      probe:
+        scrapers:
+          - from:
+              - podSelector:
+                  matchLabels:
+                    app: collector
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - podSelector:
+                    matchLabels:
+                      app: collector
+              ports:
+                - protocol: TCP
+                  port: 8081
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+
+  - it: scraperRule takes another admin port
+    set:
+      probe:
+        scrapers:
+          - port: 9000
+            from:
+              - podSelector:
+                  matchLabels:
+                    app: collector
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 9000
+
+  - it: scraperRule comes after the ingress rules of the chart
+    set:
+      probe:
+        ingress:
+          - port: 8080
+        scrapers:
+          - from:
+              - podSelector:
+                  matchLabels:
+                    app: collector
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 2
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 8081
+
+  - it: scraperRule fails on an empty peer list
+    set:
+      probe:
+        scrapers:
+          - from: []
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
+            admin port from every source.
+
+  - it: scraperRule fails without a peer list
+    set:
+      probe:
+        scrapers:
+          - port: 8081
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
+            admin port from every source.
+
   # ostendorf-netpol.dnsRule, through the policy
   - it: dnsRule opens UDP and TCP 53 to the destination of networkPolicy.dns.to
     set:

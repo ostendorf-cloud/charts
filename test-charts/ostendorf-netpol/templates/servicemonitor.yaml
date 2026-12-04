@@ -1,0 +1,35 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+The reference ServiceMonitor of the metrics contract. A library chart renders no CRD, so an
+application chart copies this file and the metrics values from charts/ostendorf-netpol/
+metrics.values.yaml, and renames the helpers to its own. It renders nothing while
+metrics.serviceMonitor.enabled is false.
+
+The ServiceMonitor selects the Service of the chart by its selector labels and scrapes the Service
+port named admin, path /metrics. The Service of a real chart names that port admin, as the
+admin container port is. The chart needs the ServiceMonitor CRD of the Prometheus Operator only
+while the switch is on. The scraper must also pass the NetworkPolicy, see the scraperRule helper.
+*/}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- $sm := .Values.metrics.serviceMonitor }}
+{{- /* The extra labels win over a label of the chart with the same key, so no key renders twice. */}}
+{{- $labels := mergeOverwrite (include "netpol-test.labels" . | fromYaml) ($sm.labels | default dict) }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "netpol-test.fullname" . }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "netpol-test.selectorLabels" . | nindent 6 }}
+  endpoints:
+    - port: admin
+      path: /metrics
+      {{- with $sm.interval }}
+      interval: {{ . | quote }}
+      {{- end }}
+{{- end }}

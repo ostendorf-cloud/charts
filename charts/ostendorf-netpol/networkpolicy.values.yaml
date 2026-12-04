@@ -32,6 +32,16 @@ networkPolicy:
   # store:
   #   to: []
 
+  # Who may scrape the admin port of the chart, read by a chart that calls the scraperRule helper.
+  # The default is every pod of the namespace monitoring. Both the namespace and the port 8081 of
+  # the helper are unverified defaults: check them against the collector of the cluster and
+  # override "from" where they differ. Must not be empty, an empty list fails the render.
+  scraper:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+
   # Further rules in NetworkPolicy rule syntax, appended as they are. Any extraIngress makes
   # Ingress a policy type of the policy.
   extraIngress: []
