@@ -76,7 +76,8 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
 - `from` is the value of `networkPolicy.scraper.from`. `port` is the admin port of the chart, default `8081`.
 - It renders one TCP rule on `port` from the peers in `from`. Turn the output into a rule with `fromYaml`.
 - An empty or missing `from` fails the render, unlike `ingressRule`. The rule would admit the admin port from every source.
-- The guard stops an empty list only. A wide peer such as `namespaceSelector: {}` passes and admits every pod. That is the operator's choice.
+- The guard stops an empty list only. A wide peer such as `namespaceSelector: {}` passes and admits every pod.
+  That is the operator's choice.
 - The helper has no default peers. They live in `networkpolicy.values.yaml`, as the CoreDNS default of `dns.to` does.
 - A chart that wants no scraper rule skips the call, as `gitcd-site` does while `networkPolicy.metrics.from` is empty.
 - Pass the rule to `policy` in the `ingress` list. A non empty `ingress` list makes `Ingress` a policy type,
