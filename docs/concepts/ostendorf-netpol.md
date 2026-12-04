@@ -63,6 +63,27 @@ Status: draft for review, issue 2.
   controls and tests.
 - The adoption moves `gitcd-site` from label maps to raw peer lists. That is a values change of that chart.
 
+### Decision for the scraper and the ServiceMonitor
+
+- Issue 9, approved 2026-12-04.
+  Every app serves `/metrics` on the admin port 8081 through govue and names the Service port `admin`.
+  The Ingress never routes it. Prometheus needs a ServiceMonitor, and the NetworkPolicy must admit the scraper.
+- `ostendorf-netpol.scraperRule` renders one ingress rule: TCP on the admin port, default 8081, from the peers of `from`.
+  It builds on `ingressRule`.
+- The value is `networkPolicy.scraper.from`, a raw peer list. The default is the namespace `monitoring`,
+  selected by the label `kubernetes.io/metadata.name`.
+  The default lives in `networkpolicy.values.yaml`, as the DNS default does.
+- An empty `from` fails the render. `ingressRule` treats an empty list as any source,
+  which would open the admin port to every pod. A chart that wants no scraper rule skips the call.
+- A ServiceMonitor is a CRD object, and a helper renders no CRD. The shared shape is a values contract and a reference template.
+  - `metrics.serviceMonitor.enabled` (false), `interval` and `labels`, in `metrics.values.yaml` and `metrics.schema.json`.
+  - The endpoint is the port `admin` and the path `/metrics`.
+  - The reference template is `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`. An app chart copies it.
+- Both keys are additive. A chart that copies neither renders as before.
+- The namespace `monitoring` and the port 8081 are unverified defaults. An operator overrides them through values.
+- Adding the rule and the ServiceMonitor to an app chart is one issue per chart.
+  Enabling the monitors belongs to the infrastructure repository.
+
 ## Alternatives
 
 - Copy the template into each chart.
@@ -73,6 +94,10 @@ Status: draft for review, issue 2.
   - Dropped: the policy would live outside the chart. A chart could not name its own targets or test them.
 - One fixed NetworkPolicy template in the library, no helpers.
   - Dropped: a library chart cannot render objects. Target lists and port derivation differ per chart.
+- A ServiceMonitor helper in the library.
+  - Dropped: a ServiceMonitor is a CRD object, and a helper renders no CRD.
+- A PodMonitor variant.
+  - Left out: the apps expose a Service port named `admin`. Add it when a workload has no Service.
 
 ## Open questions
 
@@ -84,5 +109,11 @@ Status: draft for review, issue 2.
   Next step: confirm at the first adoption.
 - Does the kind CNI enforce NetworkPolicy? The install test checks that the policy applies to a running pod.
   It does not check that traffic is blocked. Next step: add a traffic probe once enforcement is confirmed.
+- Which namespace and labels does the collector of the cluster use?
+  The default `monitoring` is unverified. Next step: check it against the cluster at the first app adoption.
+- The app charts differ today. `gitcd-site` reads `networkPolicy.metrics.from` and renders no rule while it is empty.
+  `more.ostendorf.link` and `ostendorf.tech` read `networkPolicy.metrics.namespaceSelector` and `podSelector`.
+  Next step: each adoption issue maps its key to `networkPolicy.scraper.from`
+  and decides whether the default `monitoring` applies.
 - addlicense skips `.tpl` files, so the helper file carries no checked header.
   Next step: the deviation in `AGENTS.md` stays until the tool supports the extension.

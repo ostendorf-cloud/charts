@@ -273,6 +273,120 @@ tests:
           path: spec.ingress[1].ports[0].port
           value: 9090
 
+  - it: adds no scraper rule while the chart leaves the call out
+    asserts:
+      - notExists:
+          path: spec.ingress
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+
+  - it: admits the admin port from the monitoring namespace by default
+    set:
+      scraper:
+        enabled: true
+    asserts:
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - equal:
+          path: spec.ingress
+          value:
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: monitoring
+              ports:
+                - protocol: TCP
+                  port: 8081
+
+  - it: replaces the default scraper peers instead of adding to them
+    set:
+      scraper:
+        enabled: true
+      networkPolicy:
+        scraper:
+          from:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: observability
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: alloy
+    asserts:
+      - equal:
+          path: spec.ingress[0].from
+          value:
+            - namespaceSelector:
+                matchLabels:
+                  kubernetes.io/metadata.name: observability
+              podSelector:
+                matchLabels:
+                  app.kubernetes.io/name: alloy
+
+  - it: follows the admin port the chart derives
+    set:
+      scraper:
+        enabled: true
+      service:
+        adminPort: 9000
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports
+          value:
+            - protocol: TCP
+              port: 9000
+
+  - it: puts the scraper rule after the http rule and before extraIngress
+    set:
+      scraper:
+        enabled: true
+      networkPolicy:
+        ingress:
+          mode: http
+        extraIngress:
+          - ports:
+              - protocol: TCP
+                port: 9090
+    asserts:
+      - lengthEqual:
+          path: spec.ingress
+          count: 3
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8080
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 8081
+      - equal:
+          path: spec.ingress[2].ports[0].port
+          value: 9090
+
+  - it: fails when the scraper peer list is empty
+    set:
+      scraper:
+        enabled: true
+      networkPolicy:
+        scraper:
+          from: []
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
+            admin port from every source.
+
+  - it: skips the scraper guard while the chart leaves the call out
+    set:
+      networkPolicy:
+        scraper:
+          from: []
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+
   - it: opens no public rule while the webhook switch is off
     asserts:
       - lengthEqual:

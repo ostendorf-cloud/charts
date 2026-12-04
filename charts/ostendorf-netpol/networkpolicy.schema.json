@@ -15,6 +15,12 @@
           "properties": { "to": { "$ref": "#/definitions/peers" } },
           "additionalProperties": false
         },
+        "scraper": {
+          "type": "object",
+          "description": "Who may scrape the admin port. An empty list fails the render, see the README.",
+          "properties": { "from": { "$ref": "#/definitions/peers" } },
+          "additionalProperties": false
+        },
         "extraIngress": {
           "type": "array",
           "description": "Further ingress rules in NetworkPolicy ingress rule syntax, appended as they are.",

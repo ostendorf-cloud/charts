@@ -11,6 +11,20 @@ image:
 # The port a Service would expose. The ingress rule opens it.
 service:
   port: 8080
+  # The admin port, named admin on the Service of a real chart. The scraper rule opens it.
+  adminPort: 8081
+
+# Off adds no scraper rule. On adds the scraperRule helper rule for service.adminPort, from the
+# peers of networkPolicy.scraper.from.
+scraper:
+  enabled: false
+
+# The ServiceMonitor contract, copied from charts/ostendorf-netpol/metrics.values.yaml.
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: ""
+    labels: {}
 
 # The store target always opens its port. The mail target opens its port only while enabled.
 store:
@@ -42,6 +56,12 @@ networkPolicy:
   ingress:
     mode: none
     from: []
+  # Who may scrape the admin port. The monitoring namespace is an unverified default.
+  scraper:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
   extraIngress: []
   extraEgress: []
 
@@ -52,3 +72,4 @@ probe:
   name: probe
   selectorLabels: {}
   targets: []
+  scrapers: []

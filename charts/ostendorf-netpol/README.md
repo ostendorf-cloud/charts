@@ -7,7 +7,9 @@ Library chart with named templates for a NetworkPolicy that is on by default. It
 - Renders egress and ingress rules from a raw NetworkPolicy peer list and a port.
 - Renders the DNS rule, port 53 over UDP and TCP, and fails when its destination is empty.
 - Fails the render where a rule with no destination would reopen a port that another switch blocks.
+- Renders the ingress rule that admits the metrics scraper to the admin port, and fails on an empty peer list.
 - Renders the policy: the DNS rule, the rules of the chart, then the extra rules of the operator.
+- Holds the values contract of a ServiceMonitor. The object itself is a reference template, not a helper.
 - Tests live in `test-charts/ostendorf-netpol/`, see the repository README.
 
 ## Install
@@ -31,6 +33,9 @@ The package is published on release. Until infrastructure issue 8 lands, depend 
 - `networkPolicy.<target>.to` is a raw peer list for each target the chart opens a port to.
   A peer is a `podSelector`, a `namespaceSelector`, both, or an `ipBlock`.
   An empty list opens the port only, to any destination.
+- `networkPolicy.scraper.from` is a raw peer list for the metrics scraper, read only by a chart that calls
+  `ostendorf-netpol.scraperRule`. The default is every pod of the namespace `monitoring`, selected by the label
+  `kubernetes.io/metadata.name`. An empty list fails the render, because the admin port would open to every source.
 - `networkPolicy.extraEgress` and `networkPolicy.extraIngress` are raw rule lists appended as they are.
   A non empty `extraIngress` makes `Ingress` a policy type.
 
@@ -41,6 +46,14 @@ and sets `additionalProperties` to `false` on `networkPolicy`.
 Helm validates the values of a dependency against its own `values.schema.json`.
 The fragment describes the root of the consuming chart, so it does not carry that name.
 
+The new keys are additive. A chart that does not copy them and does not call `scraperRule` renders as before.
+
+### Unverified defaults
+
+- The scraper namespace `monitoring` is not verified against a running collector. It is the design default.
+- The admin port 8081 is the default of govue and of the app charts. It is not read from a chart.
+- Check both against the cluster before a chart relies on them, and override `networkPolicy.scraper.from` where they differ.
+
 ## Helpers
 
 Every helper that renders a YAML mapping needs `fromYaml` to turn its output into a value.
@@ -49,6 +62,7 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
 | --- | --- | --- |
 | `ostendorf-netpol.egressRule` | dict: `to`, `port`, `protocol` (default `TCP`) | one egress rule |
 | `ostendorf-netpol.ingressRule` | dict: `from`, `port`, `protocol` (default `TCP`) | one ingress rule |
+| `ostendorf-netpol.scraperRule` | dict: `from`, `port` (default `8081`) | one ingress rule for the scraper, fails on an empty `from` |
 | `ostendorf-netpol.dnsRule` | dict: `to` | the DNS rule, fails on an empty `to` |
 | `ostendorf-netpol.guardPortOnly` | dict: `rules`, `port`, `allowed`, `switch` | nothing, fails on a wide rule |
 | `ostendorf-netpol.policy` | dict: `context`, `name`, `labels`, `selectorLabels`, `egress`, `ingress` | the NetworkPolicy |
@@ -56,6 +70,20 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
 - A rule with an empty peer list has no `to` or `from` key, so it matches every peer and opens the port only.
 - A numeric port renders as a number. Any other port renders as a string, so a named container port stays valid.
 - A rule without a port fails the render. A rule without a port would open every port.
+
+### scraperRule
+
+- `from` is the value of `networkPolicy.scraper.from`. `port` is the admin port of the chart, default `8081`.
+- It renders one TCP rule on `port` from the peers in `from`. Turn the output into a rule with `fromYaml`.
+- An empty or missing `from` fails the render, unlike `ingressRule`. The rule would admit the admin port from every source.
+- The helper has no default peers. They live in `networkpolicy.values.yaml`, as the CoreDNS default of `dns.to` does.
+- A chart that wants no scraper rule skips the call, as `gitcd-site` does while `networkPolicy.metrics.from` is empty.
+- Pass the rule to `policy` in the `ingress` list. A non empty `ingress` list makes `Ingress` a policy type,
+  so the chart must pass its own http rule there as well.
+
+```yaml
+{{- $ingress = append $ingress (include "ostendorf-netpol.scraperRule" (dict "from" $np.scraper.from "port" .Values.service.adminPort) | fromYaml) }}
+```
 
 ### guardPortOnly
 
@@ -78,6 +106,26 @@ Every helper that renders a YAML mapping needs `fromYaml` to turn its output int
   Without it the policy limits egress only, unless `networkPolicy.extraIngress` holds rules.
 - The policy renders nothing while `networkPolicy.enabled` is false.
 - No helper renders a namespace. The release decides it.
+
+## ServiceMonitor contract
+
+A ServiceMonitor is a CRD object, and a helper renders no CRD. The shared shape is a values contract and a reference
+template that a chart copies, like the `networkPolicy` values.
+
+- `metrics.serviceMonitor.enabled` defaults to `false`.
+  A chart needs the ServiceMonitor CRD of the Prometheus Operator only while it is `true`.
+- `metrics.serviceMonitor.interval` is a Prometheus duration such as `30s`.
+  Empty leaves the field out, so the scrape interval of the Prometheus applies.
+- `metrics.serviceMonitor.labels` is a map of extra labels on the ServiceMonitor.
+  Use it for the label that the Prometheus selects monitors by.
+  They come on top of the labels of the chart. A key that both set takes the value of `labels`.
+- The endpoint is fixed: the Service port named `admin`, path `/metrics`.
+  The ServiceMonitor selects the Service by the selector labels of the chart.
+- `metrics.values.yaml` and `metrics.schema.json` in this chart hold the defaults and the schema.
+  A consuming chart copies the `metrics` block and the schema property, as with `networkPolicy`.
+- The reference template is `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`.
+  A chart copies it and swaps in its own name, label and selector helpers.
+- The NetworkPolicy must also admit the scraper: call `scraperRule` for the admin port.
 
 ## Adopt it in a chart
 

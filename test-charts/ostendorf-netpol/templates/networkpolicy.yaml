@@ -28,11 +28,21 @@ the rules to the policy skeleton.
   "labels" (include "netpol-test.labels" . | fromYaml)
   "selectorLabels" (include "netpol-test.selectorLabels" . | fromYaml)
   "egress" $egress }}
+{{- $ingress := list }}
+{{- $withIngress := false }}
 {{- if eq $np.ingress.mode "deny" }}
-{{- $_ := set $args "ingress" (list) }}
+{{- $withIngress = true }}
 {{- else if eq $np.ingress.mode "http" }}
-{{- $rule := include "ostendorf-netpol.ingressRule" (dict "from" $np.ingress.from "port" .Values.service.port) | fromYaml }}
-{{- $_ := set $args "ingress" (list $rule) }}
+{{- $ingress = append $ingress (include "ostendorf-netpol.ingressRule" (dict "from" $np.ingress.from "port" .Values.service.port) | fromYaml) }}
+{{- $withIngress = true }}
+{{- end }}
+{{- /* The admin port from the scraper only. The chart skips the call to get no rule, because an empty list fails it. */}}
+{{- if .Values.scraper.enabled }}
+{{- $ingress = append $ingress (include "ostendorf-netpol.scraperRule" (dict "from" $np.scraper.from "port" .Values.service.adminPort) | fromYaml) }}
+{{- $withIngress = true }}
+{{- end }}
+{{- if $withIngress }}
+{{- $_ := set $args "ingress" $ingress }}
 {{- end }}
 {{ include "ostendorf-netpol.policy" $args }}
 {{- end }}
