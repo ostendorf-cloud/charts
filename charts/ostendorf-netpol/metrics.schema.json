@@ -16,7 +16,7 @@
             "interval": {
               "type": "string",
               "description": "The scrape interval as a Prometheus duration, for example 30s. Empty leaves the field out.",
-              "pattern": "^([0-9]+(ms|s|m|h|d|w|y))*$"
+              "pattern": "^(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?$"
             },
             "labels": {
               "type": "object",

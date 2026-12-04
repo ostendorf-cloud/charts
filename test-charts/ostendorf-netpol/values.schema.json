@@ -30,7 +30,7 @@
           "type": "object",
           "properties": {
             "enabled": { "type": "boolean" },
-            "interval": { "type": "string", "pattern": "^([0-9]+(ms|s|m|h|d|w|y))*$" },
+            "interval": { "type": "string", "pattern": "^(([0-9]+)y)?(([0-9]+)w)?(([0-9]+)d)?(([0-9]+)h)?(([0-9]+)m)?(([0-9]+)s)?(([0-9]+)ms)?$" },
             "labels": { "type": "object", "additionalProperties": { "type": "string" } }
           },
           "additionalProperties": false
