@@ -23,6 +23,12 @@ components:
     files:
       - path: charts/ostendorf-http-route/Chart.yaml
         updater: helm
+  ostendorf-govue:
+    path: charts/ostendorf-govue
+    initial-version: 0.1.0
+    files:
+      - path: charts/ostendorf-govue/Chart.yaml
+        updater: helm
   http-route:
     path: charts/http-route
     files:
