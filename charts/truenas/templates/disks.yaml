@@ -1,0 +1,59 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The boot disk, empty, as a DataVolume of its own rather than a
+dataVolumeTemplate, like Home Assistant's. It only holds the TrueNAS system:
+the pool is on the drives behind the passed through controllers, and the
+configuration comes back from a config backup.
+
+Kept on release removal: once installed and restored this disk is the NAS's
+system.
+*/ -}}
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: {{ .Release.Name }}-boot
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: truenas
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  source:
+    blank: {}
+  storage:
+    volumeMode: Block
+    accessModes:
+      - ReadWriteOnce
+    resources:
+      requests:
+        storage: {{ .Values.bootDiskSize }}
+{{- if .Values.installerIsoUrl }}
+---
+{{- /*
+The installer ISO. Not kept: it is only needed until TrueNAS is installed, and
+removing installerIsoUrl is how it goes away.
+*/}}
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: {{ .Release.Name }}-installer
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: truenas
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  source:
+    http:
+      url: {{ .Values.installerIsoUrl | quote }}
+  storage:
+    volumeMode: Block
+    accessModes:
+      - ReadWriteOnce
+    resources:
+      requests:
+        storage: {{ .Values.installerIsoSize }}
+{{- end }}

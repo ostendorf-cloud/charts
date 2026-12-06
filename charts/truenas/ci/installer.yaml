@@ -1,0 +1,16 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The VM started with the installer ISO attached and two controllers passed through.
+running: true
+node: node-1
+network: multus/vlan1020
+macAddress: "02:00:00:00:00:02"
+cpuCores: 8
+memory: 16Gi
+bootDiskSize: 64Gi
+hostDevices:
+  - pcie-device.example/hba
+  - pcie-device.example/hba
+installerIsoUrl: https://example.com/truenas.iso
+installerIsoSize: 2Gi

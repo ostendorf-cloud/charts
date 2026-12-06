@@ -1,0 +1,222 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: truenas
+templates:
+  - disks.yaml
+  - virtualmachine.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: truenas
+  namespace: truenas
+tests:
+  - it: renders an empty boot disk and no installer by default
+    template: disks.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: DataVolume
+      - equal:
+          path: metadata.name
+          value: truenas-boot
+      - equal:
+          path: spec.source
+          value:
+            blank: {}
+      - equal:
+          path: spec.storage
+          value:
+            volumeMode: Block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 32Gi
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: takes the boot disk size from the values
+    template: disks.yaml
+    set:
+      bootDiskSize: 64Gi
+    asserts:
+      - equal:
+          path: spec.storage.resources.requests.storage
+          value: 64Gi
+
+  - it: imports the installer ISO without keeping it
+    template: disks.yaml
+    set:
+      installerIsoUrl: https://example.com/truenas.iso
+      installerIsoSize: 2Gi
+    documentIndex: 1
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: truenas-installer
+      - notExists:
+          path: metadata.annotations
+      - equal:
+          path: spec.source.http.url
+          value: https://example.com/truenas.iso
+      - equal:
+          path: spec.storage.resources.requests.storage
+          value: 2Gi
+
+  - it: keeps the VM halted by default
+    template: virtualmachine.yaml
+    asserts:
+      - isKind:
+          of: VirtualMachine
+      - equal:
+          path: metadata.name
+          value: truenas
+      - equal:
+          path: spec.runStrategy
+          value: Halted
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: starts the VM when it is set to run
+    template: virtualmachine.yaml
+    set:
+      running: true
+    asserts:
+      - equal:
+          path: spec.runStrategy
+          value: Always
+
+  - it: pins the VM to the node and stops it on a drain
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/hostname: node-1
+      - equal:
+          path: spec.template.spec.evictionStrategy
+          value: None
+
+  - it: boots with UEFI without Secure Boot from the boot disk alone
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.firmware.bootloader.efi.secureBoot
+          value: false
+      - equal:
+          path: spec.template.spec.domain.devices.disks
+          value:
+            - name: boot
+              bootOrder: 1
+              disk:
+                bus: virtio
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: boot
+              persistentVolumeClaim:
+                claimName: truenas-boot
+
+  - it: attaches the installer as a CD-ROM behind the boot disk
+    template: virtualmachine.yaml
+    set:
+      installerIsoUrl: https://example.com/truenas.iso
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.devices.disks[1]
+          value:
+            name: installer
+            bootOrder: 2
+            cdrom:
+              bus: sata
+              readonly: true
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: installer
+            persistentVolumeClaim:
+              claimName: truenas-installer
+
+  - it: sizes the CPU and the memory
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.cpu
+          value:
+            cores: 4
+            sockets: 1
+            threads: 1
+      - equal:
+          path: spec.template.spec.domain.memory.guest
+          value: 8Gi
+
+  - it: bridges into the VLAN with the fixed MAC
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.devices.interfaces
+          value:
+            - name: vlan
+              bridge: {}
+              macAddress: "02:00:00:00:00:02"
+      - equal:
+          path: spec.template.spec.networks
+          value:
+            - name: vlan
+              multus:
+                networkName: multus/vlan1020
+
+  - it: passes every controller through
+    template: virtualmachine.yaml
+    set:
+      hostDevices:
+        - pcie-device.example/hba
+        - pcie-device.example/hba
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.devices.hostDevices
+          value:
+            - name: controller0
+              deviceName: pcie-device.example/hba
+            - name: controller1
+              deviceName: pcie-device.example/hba
+
+  - it: fails without a controller
+    template: virtualmachine.yaml
+    set:
+      hostDevices: null
+    asserts:
+      - failedTemplate:
+          errorMessage: hostDevices is required, a NAS without its controllers has no pool
+
+  - it: fails without a node
+    template: virtualmachine.yaml
+    set:
+      node: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: node is required, the controllers are in one node
+
+  - it: fails without a MAC address
+    template: virtualmachine.yaml
+    set:
+      macAddress: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: macAddress is required, the DHCP lease is bound to it
+
+  - it: fails without a network
+    template: virtualmachine.yaml
+    set:
+      network: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: network is required

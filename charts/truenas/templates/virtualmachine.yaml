@@ -1,0 +1,92 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+TrueNAS, UEFI without Secure Boot, which TrueNAS does not support.
+
+One interface, bridged into the VM VLAN with the MAC the router's DHCP lease is
+bound to, and no pod network: the NAS stays on its VLAN exactly as it was under
+Proxmox (ADR 30).
+
+The disk controllers are PCI devices bound to vfio-pci on the node, so the VM
+is pinned to that node and cannot live migrate. evictionStrategy None stops it
+on a node drain instead of blocking the drain on a migration that never
+happens; runStrategy Always starts it again once the node is back.
+
+The boot disk comes first in the boot order. While it is empty, the firmware
+falls through to the installer CD-ROM; once TrueNAS is installed, the disk
+boots and the CD-ROM is ignored.
+*/ -}}
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: truenas
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  runStrategy: {{ ternary "Always" "Halted" .Values.running }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: truenas
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ required "node is required, the controllers are in one node" .Values.node | quote }}
+      evictionStrategy: None
+      domain:
+        cpu:
+          cores: {{ .Values.cpuCores | int }}
+          # Written out for KubeVirt Manager's vCPU column, see ADR 22.
+          sockets: 1
+          threads: 1
+        memory:
+          guest: {{ .Values.memory }}
+        firmware:
+          bootloader:
+            efi:
+              secureBoot: false
+        devices:
+          disks:
+            - name: boot
+              bootOrder: 1
+              disk:
+                bus: virtio
+            {{- if .Values.installerIsoUrl }}
+            - name: installer
+              bootOrder: 2
+              cdrom:
+                bus: sata
+                readonly: true
+            {{- end }}
+          interfaces:
+            - name: vlan
+              bridge: {}
+              macAddress: {{ required "macAddress is required, the DHCP lease is bound to it" .Values.macAddress | quote }}
+          {{- if not .Values.hostDevices }}
+          {{- fail "hostDevices is required, a NAS without its controllers has no pool" }}
+          {{- end }}
+          hostDevices:
+            {{- range $index, $device := .Values.hostDevices }}
+            - name: controller{{ $index }}
+              deviceName: {{ $device | quote }}
+            {{- end }}
+          rng: {}
+      networks:
+        - name: vlan
+          multus:
+            networkName: {{ required "network is required" .Values.network | quote }}
+      volumes:
+        - name: boot
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-boot
+        {{- if .Values.installerIsoUrl }}
+        - name: installer
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-installer
+        {{- end }}

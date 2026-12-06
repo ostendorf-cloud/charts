@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: truenas
+description: >-
+  TrueNAS as a KubeVirt VM: an empty boot disk, the installer ISO imported by
+  CDI, and the VirtualMachine with a bridge into a VM VLAN and the disk
+  controllers passed through from the node.
+type: application
+version: 0.1.0
