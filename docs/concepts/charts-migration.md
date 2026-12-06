@@ -27,16 +27,15 @@ Status: draft for review, issues 22, 23 and 24.
 ## Approach
 
 - Result of the assessment of 46 charts, next to the already moved `http-route`:
-  - 30 migrate as is.
+  - 31 migrate as is, `postgres-cluster` among them as its own chart (owner decision 2026-12-06, issue 24).
   - 9 migrate after generalizing.
-  - 1 is replaced by upstream: `postgres-cluster` by `cloudnative-pg/cluster`.
-  - 6 are dropped: `image-pull-secret`, `kubernetes-access`, `namespaces`, `runtime-classes`, `storage-classes`, `headlamp-access`.
+  - 6 are not migrated: `image-pull-secret`, `kubernetes-access`, `namespaces`, `runtime-classes`, `storage-classes`, `headlamp-access`. Infrastructure issue 55 tracks `headlamp-access` and `postgres-cluster`.
 - Order:
-  1. Issue 22: move the 39 charts unchanged, one release-me component each, release 0.1.0.
+  1. Issue 22: move the 40 charts unchanged, one release-me component each, release 0.1.0.
   2. Infrastructure switches from `charts_path` to `charts_registry` and drops the pins of the dropped charts.
   3. Contract work per chart as minor releases.
   4. Issue 23: `web-app` takes librespeed, mealie, paperless, opencloud and media-app. `kubevirt-vm` takes home-assistant and truenas. `openbao-secret` takes harbor-config.
-  5. Issue 24: `postgres-cluster` moves to the upstream chart.
+  5. Issue 24: `postgres-cluster` stays its own chart and moved in issue 22.
 - The generalized charts keep their release names. Only the chart changes. Object names, above all PVC names, must render unchanged.
 - A shared ExternalSecret or ServiceMonitor helper would break the rule that a helper renders no CRD. A values contract plus a reference template stays the pattern.
 - Charts whose metrics port belongs to an operator or upstream chart record an exception: `dragonfly-instance`, `keycloak`, `otel-collectors`, `victoria-stack`, `kubevirt`.
@@ -45,14 +44,12 @@ Status: draft for review, issues 22, 23 and 24.
 ## Alternatives
 
 - bjw-s `app-template` for the self hosted apps. Rejected as the default: every release would repeat the netpol and metrics contract in its own values.
-- Keep every old chart as its own component without generalizing. Rejected: 39 near identical app charts carry 39 copies of each fix.
+- Keep every old chart as its own component without generalizing. Rejected: 40 near identical app charts carry 40 copies of each fix.
 - Typed OpenTofu resources for charts that render a few objects. Open, see below.
 
 ## Open questions
 
-- Is the Keycloak login for Headlamp on in production, so `headlamp-access` can go? Owner.
-- Does `postgres-cluster` need a 0.1.0 release for the transition? Owner and the infrastructure session.
 - Gotenberg in `web-app`: exception to the metrics rule, or no ServiceMonitor? Owner, issue 23.
 - opencloud: L4 scraper access to the debug port, or keep the Cilium L7 rule? Owner, issue 23.
 - `http-route`: one release per app, or a library helper used by `web-app`? Needs an ADR, issue 23.
-- Is 39 release components the intended load, or should rarely changed config charts become typed OpenTofu resources? Owner.
+- Is 40 release components the intended load, or should rarely changed config charts become typed OpenTofu resources? Owner.
