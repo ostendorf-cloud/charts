@@ -67,6 +67,11 @@ components:
     files:
       - path: charts/grafana-config/Chart.yaml
         updater: helm
+  install-crds:
+    path: charts/install-crds
+    files:
+      - path: charts/install-crds/Chart.yaml
+        updater: helm
   keycloak:
     path: charts/keycloak
     files:
