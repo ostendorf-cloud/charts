@@ -1,0 +1,36 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The server's key pair. RustDesk reads it from id_ed25519 and id_ed25519.pub in
+its working directory and only generates one when both are missing, so the
+pair migrated from the docker host keeps every configured client working.
+External Secrets rather than the injector: the files have to sit in the data
+directory, where the Secret is mounted file by file.
+*/ -}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ .Release.Name }}-key
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: rustdesk
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  refreshInterval: {{ required "key.refreshInterval is required" .Values.key.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "key.store is required" .Values.key.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: {{ .Release.Name }}-key
+    creationPolicy: Owner
+  data:
+    - secretKey: id_ed25519
+      remoteRef:
+        key: {{ required "key.key is required" .Values.key.key | quote }}
+        property: private_key
+    - secretKey: id_ed25519.pub
+      remoteRef:
+        key: {{ .Values.key.key | quote }}
+        property: public_key

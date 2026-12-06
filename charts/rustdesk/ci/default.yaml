@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The addresses come from the documentation ranges.
+image: registry.example/rustdesk-server:1
+loadBalancerIP: 192.0.2.10
+loadBalancerIPv6: "2001:db8::10"
+key:
+  store: openbao
+  key: rustdesk/key

@@ -1,0 +1,58 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Its own LoadBalancer: RustDesk's ports are TCP and UDP, which the Gateway
+cannot carry, and its address cannot be the Gateway's (ADR 56).
+
+externalTrafficPolicy Local: hbbs tells two peers each other's addresses for
+hole punching, so it has to see the real source, not a node SNATing for it.
+Only the pod's node announces the address then; every node has a BGP session
+(ADR 16).
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: rustdesk
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    lbipam.cilium.io/ips: {{ printf "%s,%s" (required "loadBalancerIP is required, the router's record and forward point at it" .Values.loadBalancerIP) (required "loadBalancerIPv6 is required, the router's record and forward point at it" .Values.loadBalancerIPv6) | quote }}
+spec:
+  type: LoadBalancer
+  ipFamilyPolicy: RequireDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: rustdesk
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: nat-test
+      port: 21115
+      targetPort: nat-test
+      protocol: TCP
+    - name: id-tcp
+      port: 21116
+      targetPort: id-tcp
+      protocol: TCP
+    - name: id-udp
+      port: 21116
+      targetPort: id-udp
+      protocol: UDP
+    - name: relay
+      port: 21117
+      targetPort: relay
+      protocol: TCP
+    - name: web-id
+      port: 21118
+      targetPort: web-id
+      protocol: TCP
+    - name: web-relay
+      port: 21119
+      targetPort: web-relay
+      protocol: TCP

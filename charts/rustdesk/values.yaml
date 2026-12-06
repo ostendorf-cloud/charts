@@ -1,0 +1,29 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# docker.io/rustdesk/rustdesk-server:<tag>@sha256:... Required. hbbs and hbbr
+# are the same image.
+image: ""
+
+# Fixed LoadBalancer addresses from Cilium LB IPAM, both required: the router's
+# records for the server's hostname and its WAN forward point at them.
+loadBalancerIP: ""
+loadBalancerIPv6: ""
+
+# The key pair clients check the server against, from OpenBao (ADR 42). key is
+# the path in the store's mount, holding private_key and public_key as the
+# server wrote them to id_ed25519 and id_ed25519.pub. Changing it breaks every
+# client configured with the old public key.
+key:
+  store: ""
+  key: ""
+  refreshInterval: 1h
+
+# The data directory: hbbs' peer database next to the key files. On the default
+# Longhorn class, so the nightly backup covers it; losing it only makes
+# clients register again.
+storage:
+  storageClass: longhorn
+  size: 1Gi
+
+resources: {}
