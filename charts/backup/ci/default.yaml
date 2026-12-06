@@ -1,0 +1,27 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every job enabled. The values are placeholders, the render never reaches a bucket.
+offsite:
+  endpoint: https://offsite.example.invalid
+  region: eu-central
+rcloneImage: registry.example/rclone:1
+etcd:
+  enabled: true
+  image: registry.example/talos-backup:1
+  bucket: etcd-backups
+  clusterName: main
+  ageRecipient: age1examplerecipient
+  store: openbao
+  key: backup/etcd
+bucketCopies:
+  bucket: object-storage-backups
+  store: openbao
+  key: backup/seaweedfs
+  buckets:
+    mail-archive:
+      schedule: "0 3 * * *"
+source:
+  endpoint: http://seaweedfs.example.invalid:8333
+  accessKey: example-access
+  secretKey: example-secret

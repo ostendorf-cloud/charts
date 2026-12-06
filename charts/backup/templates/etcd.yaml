@@ -1,0 +1,181 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+etcd snapshots with siderolabs/talos-backup (ADR 40).
+
+The ServiceAccount is a Talos custom resource, not a Kubernetes one: the Talos
+apid controller sees it and writes a Secret of the same name holding a client
+certificate for the requested role. It only does that while the talos module
+grants os:etcd:backup to this namespace (KubeTalosAPIAccessConfig); without
+that the Secret never appears and the pod hangs on its volume.
+
+USE_PATH_STYLE because Hetzner Object Storage is reached by its endpoint with
+the bucket in the path, not as a subdomain.
+
+AGE_RECIPIENT_PUBLIC_KEY is required, not optional as ADR 40 assumed: this
+build of talos-backup writes the snapshot and then fails with "no recipients
+found" if it has nobody to encrypt to. The snapshot holds every Kubernetes
+Secret, so that is the right way round. Only the public half is here; the
+private half is in OpenBao and in the password manager, and without it the
+snapshots cannot be read (docs/guides/backup-and-restore.md).
+
+Only while etcd.enabled: a release that copies buckets alone renders none of
+this, and the Talos ServiceAccount with it.
+*/ -}}
+{{- if .Values.etcd.enabled }}
+apiVersion: talos.dev/v1alpha1
+kind: ServiceAccount
+metadata:
+  name: {{ .Release.Name }}-etcd
+  namespace: {{ .Release.Namespace }}
+spec:
+  roles:
+    - os:etcd:backup
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-etcd
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ required "etcd.schedule is required" .Values.etcd.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A snapshot that cannot be taken is retried twice, then waits for the
+      # next schedule rather than hammering the API servers.
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          # seccompProfile as well as the rest: the backup namespace enforces
+          # the restricted pod security level, which rejects a pod without it.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: etcd-backup
+              image: {{ required "etcd.image is required" .Values.etcd.image | quote }}
+              # talos-backup writes <cluster>-<timestamp>.snap.part into its
+              # working directory, not into /tmp, and the root filesystem is
+              # read only. Without this it fails with "error creating temp file
+              # ... read-only file system" before it reaches the API.
+              workingDir: /tmp
+              env:
+                - name: AWS_REGION
+                  value: {{ required "offsite.region is required" .Values.offsite.region | quote }}
+                - name: CUSTOM_S3_ENDPOINT
+                  value: {{ required "offsite.endpoint is required" .Values.offsite.endpoint | quote }}
+                - name: USE_PATH_STYLE
+                  value: "true"
+                - name: BUCKET
+                  value: {{ required "etcd.bucket is required" .Values.etcd.bucket | quote }}
+                - name: CLUSTER_NAME
+                  value: {{ required "etcd.clusterName is required" .Values.etcd.clusterName | quote }}
+                - name: S3_PREFIX
+                  value: {{ .Values.etcd.clusterName | quote }}
+                - name: ENABLE_COMPRESSION
+                  value: "true"
+                - name: AGE_RECIPIENT_PUBLIC_KEY
+                  value: {{ required "etcd.ageRecipient is required" .Values.etcd.ageRecipient | quote }}
+              envFrom:
+                - secretRef:
+                    name: {{ .Release.Name }}-etcd-credentials
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: talos-secrets
+                  mountPath: /var/run/secrets/talos.dev
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: talos-secrets
+              secret:
+                secretName: {{ .Release.Name }}-etcd
+            - name: tmp
+              emptyDir: {}
+---
+{{- /*
+talos-backup writes one timestamped object per run and leaves retention to the
+bucket. Hetzner's lifecycle rules do not cover that shape, so the pruning is a
+job of its own: everything under the cluster's prefix older than retainDays
+goes.
+*/}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-etcd-prune
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ required "etcd.pruneSchedule is required" .Values.etcd.pruneSchedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: {{ required "rcloneImage is required" .Values.rcloneImage | quote }}
+              args:
+                - delete
+                - --min-age
+                - {{ printf "%dd" (required "etcd.retainDays is required" .Values.etcd.retainDays | int) | quote }}
+                - offsite:{{ .Values.etcd.bucket }}/{{ .Values.etcd.clusterName }}
+              env:
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_OFFSITE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+                  value: {{ .Values.offsite.endpoint | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_REGION
+                  value: {{ .Values.offsite.region | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-etcd-credentials
+                      key: AWS_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-etcd-credentials
+                      key: AWS_SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+{{- end }}

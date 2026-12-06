@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: backup
+description: etcd snapshots and SeaweedFS bucket copies to the offsite object storage (ADR 40)
+type: application
+version: 0.1.0

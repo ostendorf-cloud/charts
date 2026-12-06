@@ -1,0 +1,72 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The offsite object storage every job in this chart writes to. endpoint is the
+# full URL including the scheme, region the one the endpoint serves. The keys
+# are per consumer and live under etcd and bucketCopies below.
+offsite:
+  endpoint: ""
+  region: ""
+
+# rclone, used by the prune job and by every bucket copy. Pinned by digest.
+rcloneImage: ""
+
+# etcd snapshots through siderolabs/talos-backup. The pod authenticates to the
+# Talos API with a talos.dev ServiceAccount, which only works while the talos
+# module grants the os:etcd:backup role to this namespace
+# (KubeTalosAPIAccessConfig).
+#
+# retainDays is enforced by a second CronJob running rclone, not by the
+# snapshotter: talos-backup writes a timestamped key per run and leaves
+# retention to the bucket, and Hetzner's lifecycle rules do not cover that.
+#
+# store, key and the two properties locate the offsite credential for the
+# snapshot bucket in OpenBao; External Secrets writes it into a Secret only the
+# snapshotter and the pruning mount (ADR 42).
+#
+# ageRecipient is the public key the snapshot is encrypted to, and is required:
+# this build of talos-backup refuses to finish without one. The private half is
+# not here and never in the cluster.
+etcd:
+  enabled: false
+  image: ""
+  bucket: ""
+  schedule: "0 1 * * *"
+  clusterName: ""
+  ageRecipient: ""
+  retainDays: 30
+  pruneSchedule: "30 1 * * *"
+  store: ""
+  key: ""
+  accessProperty: access_key
+  secretProperty: secret_key
+  refreshInterval: 1h
+
+# SeaweedFS buckets copied offsite, one CronJob each, into prefixes of
+# bucketCopies.bucket. Opt in: a bucket whose content is reproducible, Loki or
+# Mimir, does not belong here.
+#
+# store, key and the two properties locate the offsite credential for that
+# bucket in OpenBao. source is the in cluster S3 endpoint and the identity to
+# read it with, the SeaweedFS admin, since SeaweedFS has no read only role
+# across buckets. That one is not in OpenBao: the helm module generates it, so
+# it is still passed in as a value.
+#
+# bucketCopies:
+#   bucket: simonostendorf-object-storage-backups
+#   buckets:
+#     mail-archive:
+#       schedule: "0 3 * * *"
+bucketCopies:
+  bucket: ""
+  store: ""
+  key: ""
+  accessProperty: access_key
+  secretProperty: secret_key
+  refreshInterval: 1h
+  buckets: {}
+
+source:
+  endpoint: ""
+  accessKey: ""
+  secretKey: ""

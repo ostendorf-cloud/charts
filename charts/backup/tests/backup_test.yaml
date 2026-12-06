@@ -1,0 +1,426 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: backup
+templates:
+  - etcd.yaml
+  - buckets.yaml
+  - credentials.yaml
+  - source.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: backup
+  namespace: backup
+tests:
+  - it: renders a Talos ServiceAccount for the etcd role
+    template: etcd.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: apiVersion
+          value: talos.dev/v1alpha1
+      - equal:
+          path: spec.roles
+          value:
+            - os:etcd:backup
+
+  - it: renders the etcd snapshot CronJob
+    template: etcd.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: CronJob
+      - equal:
+          path: metadata.name
+          value: backup-etcd
+      - equal:
+          path: spec.schedule
+          value: "0 1 * * *"
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].image
+          value: registry.example/talos-backup:1
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: AGE_RECIPIENT_PUBLIC_KEY
+            value: age1examplerecipient
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[0].secret.secretName
+          value: backup-etcd
+
+  - it: renders the prune CronJob with the retention in days
+    template: etcd.yaml
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: CronJob
+      - equal:
+          path: metadata.name
+          value: backup-etcd-prune
+      - equal:
+          path: spec.schedule
+          value: "30 1 * * *"
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value:
+            - delete
+            - --min-age
+            - 30d
+            - offsite:etcd-backups/main
+
+  - it: honours a different retention
+    template: etcd.yaml
+    documentIndex: 2
+    set:
+      etcd.retainDays: 7
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[2]
+          value: 7d
+
+  - it: renders no etcd job while etcd is off
+    template: etcd.yaml
+    set:
+      etcd.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one bucket copy CronJob per bucket
+    template: buckets.yaml
+    set:
+      bucketCopies.buckets:
+        mail-archive:
+          schedule: "0 3 * * *"
+        photos:
+          schedule: "0 4 * * *"
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: backup-bucket-mail-archive
+        documentIndex: 0
+      - equal:
+          path: spec.schedule
+          value: "0 4 * * *"
+        documentIndex: 1
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value:
+            - sync
+            - --checksum
+            - --transfers
+            - "4"
+            - source:photos
+            - offsite:object-storage-backups/photos
+        documentIndex: 1
+
+  - it: renders no bucket copy without buckets
+    template: buckets.yaml
+    set:
+      bucketCopies.buckets: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the etcd ExternalSecret reading the key of the etcd consumer
+    template: credentials.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: backup-etcd-credentials
+      - equal:
+          path: spec.secretStoreRef
+          value:
+            name: openbao
+            kind: ClusterSecretStore
+      - equal:
+          path: spec.data[1].remoteRef
+          value:
+            key: backup/etcd
+            property: secret_key
+
+  - it: renders the bucket copy ExternalSecret
+    template: credentials.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: backup-bucket-credentials
+      - equal:
+          path: spec.data[0]
+          value:
+            secretKey: OFFSITE_ACCESS_KEY_ID
+            remoteRef:
+              key: backup/seaweedfs
+              property: access_key
+
+  - it: renders only the bucket ExternalSecret while etcd is off
+    template: credentials.yaml
+    set:
+      etcd.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: metadata.name
+          value: backup-bucket-credentials
+
+  - it: writes the SeaweedFS admin into its own Secret
+    template: source.yaml
+    asserts:
+      - isKind:
+          of: Secret
+      - equal:
+          path: metadata.name
+          value: backup-source-credentials
+      - equal:
+          path: stringData
+          value:
+            SOURCE_ACCESS_KEY_ID: example-access
+            SOURCE_SECRET_ACCESS_KEY: example-secret
+
+  - it: renders no source Secret without buckets
+    template: source.yaml
+    set:
+      bucketCopies.buckets: null
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails without a bucket schedule
+    template: buckets.yaml
+    set:
+      etcd.enabled: false
+      bucketCopies.buckets:
+        mail-archive:
+          schedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: buckets.mail-archive.schedule is required
+
+  - it: fails without the rclone image for a bucket copy
+    template: buckets.yaml
+    set:
+      etcd.enabled: false
+      rcloneImage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: rcloneImage is required
+
+  - it: fails without the offsite bucket for a bucket copy
+    template: buckets.yaml
+    set:
+      bucketCopies.bucket: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.bucket is required
+
+  - it: fails without the source endpoint
+    template: buckets.yaml
+    set:
+      source.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: source.endpoint is required
+
+  - it: fails without the offsite endpoint for a bucket copy
+    template: buckets.yaml
+    set:
+      etcd.enabled: false
+      offsite.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.endpoint is required
+
+  - it: fails without the offsite region for a bucket copy
+    template: buckets.yaml
+    set:
+      etcd.enabled: false
+      offsite.region: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.region is required
+
+  - it: fails without the etcd image
+    template: etcd.yaml
+    set:
+      etcd.image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.image is required
+
+  - it: fails without the etcd bucket
+    template: etcd.yaml
+    set:
+      etcd.bucket: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.bucket is required
+
+  - it: fails without the cluster name
+    template: etcd.yaml
+    set:
+      etcd.clusterName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.clusterName is required
+
+  - it: fails without the age recipient
+    template: etcd.yaml
+    set:
+      etcd.ageRecipient: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.ageRecipient is required
+
+  - it: fails without the etcd schedule
+    template: etcd.yaml
+    set:
+      etcd.schedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.schedule is required
+
+  - it: fails without the prune schedule
+    template: etcd.yaml
+    set:
+      etcd.pruneSchedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.pruneSchedule is required
+
+  - it: fails without the retention
+    template: etcd.yaml
+    set:
+      etcd.retainDays: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.retainDays is required
+
+  - it: fails without the etcd offsite region
+    template: etcd.yaml
+    set:
+      offsite.region: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.region is required
+
+  - it: fails without the etcd offsite endpoint
+    template: etcd.yaml
+    set:
+      offsite.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.endpoint is required
+
+  - it: fails without the rclone image for the prune job
+    template: etcd.yaml
+    set:
+      rcloneImage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: rcloneImage is required
+
+  - it: fails without the etcd store
+    template: credentials.yaml
+    set:
+      etcd.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.store is required
+
+  - it: fails without the etcd key
+    template: credentials.yaml
+    set:
+      etcd.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.key is required
+
+  - it: fails without the etcd access property
+    template: credentials.yaml
+    set:
+      etcd.accessProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.accessProperty is required
+
+  - it: fails without the etcd secret property
+    template: credentials.yaml
+    set:
+      etcd.secretProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.secretProperty is required
+
+  - it: fails without the etcd refresh interval
+    template: credentials.yaml
+    set:
+      etcd.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: etcd.refreshInterval is required
+
+  - it: fails without the bucket copy store
+    template: credentials.yaml
+    set:
+      bucketCopies.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.store is required
+
+  - it: fails without the bucket copy key
+    template: credentials.yaml
+    set:
+      bucketCopies.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.key is required
+
+  - it: fails without the bucket copy access property
+    template: credentials.yaml
+    set:
+      bucketCopies.accessProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.accessProperty is required
+
+  - it: fails without the bucket copy secret property
+    template: credentials.yaml
+    set:
+      bucketCopies.secretProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.secretProperty is required
+
+  - it: fails without the bucket copy refresh interval
+    template: credentials.yaml
+    set:
+      bucketCopies.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bucketCopies.refreshInterval is required
+
+  - it: fails without the source access key
+    template: source.yaml
+    set:
+      source.accessKey: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: source.accessKey is required
+
+  - it: fails without the source secret key
+    template: source.yaml
+    set:
+      source.secretKey: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: source.secretKey is required

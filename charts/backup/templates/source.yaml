@@ -1,0 +1,26 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The SeaweedFS admin the bucket copies read with. Its own Secret, and the one
+credential in this chart that does not come from OpenBao: the helm module
+generates it with random_password so the static identity exists before the
+first filer starts (ADR 24, ADR 33), so there is nothing in OpenBao to read.
+SeaweedFS has no read only role across buckets, which is why this is the admin
+and not a consumer key.
+
+Split from the offsite key rather than one Secret with both, so one is owned by
+External Secrets and the other by Helm without the two fighting over it.
+*/ -}}
+{{- if .Values.bucketCopies.buckets }}
+apiVersion: v1
+kind: Secret
+metadata:
+  name: {{ .Release.Name }}-source-credentials
+  namespace: {{ .Release.Namespace }}
+type: Opaque
+stringData:
+  SOURCE_ACCESS_KEY_ID: {{ required "source.accessKey is required" .Values.source.accessKey | quote }}
+  SOURCE_SECRET_ACCESS_KEY: {{ required "source.secretKey is required" .Values.source.secretKey | quote }}
+{{- end }}
