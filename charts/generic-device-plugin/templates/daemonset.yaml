@@ -1,0 +1,92 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The device plugin that turns plain device nodes into schedulable resources,
+see ADR 21.
+
+- One --device flag per entry, rendered as JSON, which is valid YAML for the
+  flag parser. A changed flag changes the pod spec, so the DaemonSet rolls out
+  on its own; no checksum annotation is needed.
+- Privileged and /dev by hostPath: the plugin has to read the node's devices to
+  discover them, and hostPath is not allowed below the privileged pod security
+  level anyway. This is the whole reason it lives in its own namespace: the
+  pods receiving the devices need neither.
+- No probes. The plugin's only real health signal is whether kubelet still
+  holds its socket, and a failing HTTP probe would restart a plugin that is
+  working, which makes kubelet drop the resource and evict the workloads
+  holding it.
+- system-node-critical: a node that loses the plugin advertises zero devices,
+  and every pod requesting one becomes unschedulable.
+*/ -}}
+{{- $domain := required "domain is required, it is the resource domain devices are advertised under" .Values.domain }}
+{{- if not .Values.devices }}
+{{- fail "devices is required, a plugin advertising nothing has no purpose" }}
+{{- end }}
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: generic-device-plugin
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: generic-device-plugin
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  updateStrategy:
+    type: RollingUpdate
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: generic-device-plugin
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      priorityClassName: system-node-critical
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- with .Values.nodeSelector }}
+      nodeSelector:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      # Every node, whatever it is tainted with: a plugin missing from a node
+      # is indistinguishable from a node without the device.
+      tolerations:
+        - operator: Exists
+          effect: NoSchedule
+        - operator: Exists
+          effect: NoExecute
+      containers:
+        - name: generic-device-plugin
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          args:
+            - --domain={{ $domain }}
+            - --plugin-directory={{ .Values.pluginDirectory }}
+            {{- range .Values.devices }}
+            - --device={{ toJson . }}
+            {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: device-plugin
+              mountPath: {{ .Values.pluginDirectory }}
+            - name: dev
+              mountPath: {{ .Values.hostDev }}
+      volumes:
+        # kubelet's socket directory, how the plugin registers itself.
+        - name: device-plugin
+          hostPath:
+            path: {{ .Values.pluginDirectory }}
+            type: Directory
+        - name: dev
+          hostPath:
+            path: {{ .Values.hostDev }}
+            type: Directory

@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: generic-device-plugin
+description: >-
+  squat/generic-device-plugin as a DaemonSet, advertising plain Linux device
+  nodes such as the iGPU render device as countable Kubernetes resources, so a
+  pod gets the device without a hostPath or privileges of its own.
+type: application
+version: 0.1.0

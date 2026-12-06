@@ -1,0 +1,135 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: generic-device-plugin
+templates:
+  - daemonset.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: device-plugin
+  namespace: device-plugin
+tests:
+  - it: renders a DaemonSet with the release labels
+    asserts:
+      - isKind:
+          of: DaemonSet
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: generic-device-plugin
+            app.kubernetes.io/instance: device-plugin
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: generic-device-plugin
+            app.kubernetes.io/instance: device-plugin
+
+  - it: advertises each device through its own flag under the domain
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].args
+          value:
+            - --domain=example.invalid
+            - --plugin-directory=/var/lib/kubelet/device-plugins
+            - '--device={"groups":[{"count":4,"paths":[{"path":"/dev/dri/renderD128"}]}],"name":"igpu"}'
+
+  - it: renders one flag per device
+    set:
+      devices:
+        - name: igpu
+          groups:
+            - count: 1
+              paths:
+                - path: /dev/dri/renderD128
+        - name: tpu
+          groups:
+            - count: 2
+              paths:
+                - path: /dev/apex_0
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].args
+          count: 4
+
+  - it: runs privileged with the host paths mounted
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.privileged
+          value: true
+      - equal:
+          path: spec.template.spec.volumes[0].hostPath.path
+          value: /var/lib/kubelet/device-plugins
+      - equal:
+          path: spec.template.spec.volumes[1].hostPath.path
+          value: /dev
+      - equal:
+          path: spec.template.spec.priorityClassName
+          value: system-node-critical
+
+  - it: tolerates every taint
+    asserts:
+      - equal:
+          path: spec.template.spec.tolerations
+          value:
+            - operator: Exists
+              effect: NoSchedule
+            - operator: Exists
+              effect: NoExecute
+
+  - it: sets no node selector by default
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+
+  - it: restricts the nodes with a node selector
+    set:
+      nodeSelector:
+        gpu: intel
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            gpu: intel
+
+  - it: moves the plugin directory and the device directory
+    set:
+      pluginDirectory: /custom/plugins
+      hostDev: /custom/dev
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].args
+          content: --plugin-directory=/custom/plugins
+      - equal:
+          path: spec.template.spec.volumes[0].hostPath.path
+          value: /custom/plugins
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1].mountPath
+          value: /custom/dev
+
+  - it: takes the resources from the values
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 64Mi
+
+  - it: fails without an image
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a domain
+    set:
+      domain: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: domain is required, it is the resource domain devices are advertised under
+
+  - it: fails without devices
+    set:
+      devices: []
+    asserts:
+      - failedTemplate:
+          errorMessage: devices is required, a plugin advertising nothing has no purpose
