@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: nfs-volume
+description: >-
+  A static PersistentVolume for an NFS export and the claim bound to it, for
+  charts that can only mount a claim and for exports that live outside the
+  cluster.
+type: application
+version: 0.1.0

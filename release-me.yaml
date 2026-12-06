@@ -87,3 +87,8 @@ components:
     files:
       - path: charts/manifests/Chart.yaml
         updater: helm
+  nfs-volume:
+    path: charts/nfs-volume
+    files:
+      - path: charts/nfs-volume/Chart.yaml
+        updater: helm
