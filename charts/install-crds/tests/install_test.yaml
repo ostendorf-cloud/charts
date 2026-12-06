@@ -17,7 +17,7 @@ tests:
       bundles:
         - name: gateway-api
           url: https://example.invalid/experimental-install.yaml
-          sha256: 1111111111111111111111111111111111111111111111111111111111111111
+          sha256: "1111111111111111111111111111111111111111111111111111111111111111"
           crds:
             - httproutes.gateway.networking.k8s.io
     asserts:
