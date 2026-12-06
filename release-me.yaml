@@ -27,6 +27,11 @@ components:
     files:
       - path: charts/alert-rules/Chart.yaml
         updater: helm
+  backup:
+    path: charts/backup
+    files:
+      - path: charts/backup/Chart.yaml
+        updater: helm
   cdi:
     path: charts/cdi
     files:
@@ -47,6 +52,11 @@ components:
     files:
       - path: charts/cilium-policies/Chart.yaml
         updater: helm
+  device-monitoring:
+    path: charts/device-monitoring
+    files:
+      - path: charts/device-monitoring/Chart.yaml
+        updater: helm
   dragonfly-instance:
     path: charts/dragonfly-instance
     files:
@@ -57,10 +67,20 @@ components:
     files:
       - path: charts/external-secrets-store/Chart.yaml
         updater: helm
+  filer-consistency:
+    path: charts/filer-consistency
+    files:
+      - path: charts/filer-consistency/Chart.yaml
+        updater: helm
   gateway:
     path: charts/gateway
     files:
       - path: charts/gateway/Chart.yaml
+        updater: helm
+  generic-device-plugin:
+    path: charts/generic-device-plugin
+    files:
+      - path: charts/generic-device-plugin/Chart.yaml
         updater: helm
   grafana-config:
     path: charts/grafana-config
@@ -112,10 +132,35 @@ components:
     files:
       - path: charts/openbao-secret/Chart.yaml
         updater: helm
+  openbao-snapshots:
+    path: charts/openbao-snapshots
+    files:
+      - path: charts/openbao-snapshots/Chart.yaml
+        updater: helm
   otel-collectors:
     path: charts/otel-collectors
     files:
       - path: charts/otel-collectors/Chart.yaml
+        updater: helm
+  postgres-cluster:
+    path: charts/postgres-cluster
+    files:
+      - path: charts/postgres-cluster/Chart.yaml
+        updater: helm
+  postgres-retention:
+    path: charts/postgres-retention
+    files:
+      - path: charts/postgres-retention/Chart.yaml
+        updater: helm
+  rustdesk:
+    path: charts/rustdesk
+    files:
+      - path: charts/rustdesk/Chart.yaml
+        updater: helm
+  unifi-os-server:
+    path: charts/unifi-os-server
+    files:
+      - path: charts/unifi-os-server/Chart.yaml
         updater: helm
   victoria-stack:
     path: charts/victoria-stack
@@ -126,4 +171,9 @@ components:
     path: charts/vm-networks
     files:
       - path: charts/vm-networks/Chart.yaml
+        updater: helm
+  zigbee-proxy:
+    path: charts/zigbee-proxy
+    files:
+      - path: charts/zigbee-proxy/Chart.yaml
         updater: helm
