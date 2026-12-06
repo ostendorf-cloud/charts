@@ -17,6 +17,12 @@ components:
     files:
       - path: charts/ostendorf-netpol/Chart.yaml
         updater: helm
+  ostendorf-http-route:
+    path: charts/ostendorf-http-route
+    initial-version: 0.1.0
+    files:
+      - path: charts/ostendorf-http-route/Chart.yaml
+        updater: helm
   http-route:
     path: charts/http-route
     files:
