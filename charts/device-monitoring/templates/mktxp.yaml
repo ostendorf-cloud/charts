@@ -1,0 +1,189 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+MKTXP, the router's API exporter (ADR 57): BGP sessions, DHCP leases, netwatch,
+CAPsMAN clients and WireGuard peers, which SNMP does not carry. It logs in as
+the read only user mktxp that router/users.tf creates.
+
+MKTXP rewrites its config files when it adds missing keys, and fails on a read
+only mount, so an init container copies them into an emptyDir. The login comes
+from OpenBao through External Secrets; a changed password reaches the pod on
+its next restart.
+
+The {{ .username }} and {{ .password }} expressions are External Secrets'
+template, written as Helm literals.
+*/ -}}
+{{- if .Values.mktxp.enabled }}
+{{- $router := required "mktxp.router.name is required" .Values.mktxp.router.name }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: mktxp-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mktxp
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  refreshInterval: {{ required "mktxp.refreshInterval is required" .Values.mktxp.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "mktxp.router.store is required" .Values.mktxp.router.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: mktxp-config
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        # Only the router and the collectors that differ from MKTXP's
+        # defaults; it fills in the rest. bgp, wireguard_peers and
+        # routing_stats are off by default.
+        mktxp.conf: |
+          [{{ $router }}]
+              enabled = True
+              hostname = {{ required "mktxp.router.address is required" .Values.mktxp.router.address }}
+              port = 8728
+              username = {{ "{{ .username }}" }}
+              password = {{ "{{ .password }}" }}
+              use_ssl = False
+              bgp = True
+              wireguard_peers = True
+              routing_stats = True
+              check_for_updates = False
+
+          [default]
+        _mktxp.conf: |
+          [MKTXP]
+              listen = '0.0.0.0:49090'
+              socket_timeout = 5
+              max_scrape_duration = 30
+              total_max_scrape_duration = 90
+  data:
+    - secretKey: username
+      remoteRef:
+        key: {{ required "mktxp.router.key is required" .Values.mktxp.router.key | quote }}
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: {{ .Values.mktxp.router.key | quote }}
+        property: password
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: mktxp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mktxp
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  # One: two would log in twice and count everything twice.
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mktxp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mktxp
+        app.kubernetes.io/part-of: device-monitoring
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        - name: config
+          image: {{ required "mktxp.image is required" .Values.mktxp.image | quote }}
+          command: ["sh", "-c", "cp /config/mktxp.conf /config/_mktxp.conf /etc/mktxp/"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          volumeMounts:
+            - name: secret
+              mountPath: /config
+              readOnly: true
+            - name: config
+              mountPath: /etc/mktxp
+      containers:
+        - name: mktxp
+          image: {{ .Values.mktxp.image | quote }}
+          # The image's own command, mktxp export, reads /etc/mktxp
+          # (XDG_CONFIG_HOME=/etc).
+          ports:
+            - name: metrics
+              containerPort: 49090
+          readinessProbe:
+            tcpSocket:
+              port: metrics
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: 20m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
+          volumeMounts:
+            - name: config
+              mountPath: /etc/mktxp
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: secret
+          secret:
+            secretName: mktxp-config
+            # Group readable: fsGroup makes the files the pod's group.
+            defaultMode: 0440
+        - name: config
+          emptyDir:
+            sizeLimit: 1Mi
+        - name: tmp
+          emptyDir:
+            sizeLimit: 16Mi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: mktxp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mktxp
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  selector:
+    app.kubernetes.io/name: mktxp
+  ports:
+    - name: metrics
+      port: 49090
+      targetPort: metrics
+---
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: mktxp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mktxp
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mktxp
+  endpoints:
+    - port: metrics
+      interval: 60s
+      scrapeTimeout: 50s
+{{- end }}

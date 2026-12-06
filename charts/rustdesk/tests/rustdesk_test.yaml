@@ -1,0 +1,267 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: rustdesk
+templates:
+  - deployment.yaml
+  - key.yaml
+  - pvc.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: rustdesk
+  namespace: rustdesk
+tests:
+  - it: renders one Recreate replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: rustdesk
+            app.kubernetes.io/instance: rustdesk
+
+  - it: runs hbbs and hbbr from the same image
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: hbbs
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["hbbs"]
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: hbbr
+      - equal:
+          path: spec.template.spec.containers[1].command
+          value: ["hbbr"]
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/rustdesk-server:1
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: registry.example/rustdesk-server:1
+
+  - it: mounts the data volume and both key files into both containers
+    template: deployment.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 3
+      - equal:
+          path: spec.template.spec.containers[1].volumeMounts
+          value:
+            - name: data
+              mountPath: /root
+            - name: key
+              mountPath: /root/id_ed25519
+              subPath: id_ed25519
+              readOnly: true
+            - name: key
+              mountPath: /root/id_ed25519.pub
+              subPath: id_ed25519.pub
+              readOnly: true
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+          value: rustdesk-data
+      - equal:
+          path: spec.template.spec.volumes[1].secret.secretName
+          value: rustdesk-key
+
+  - it: sets no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes resources to both containers
+    template: deployment.yaml
+    set:
+      resources:
+        limits:
+          memory: 128Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi
+      - equal:
+          path: spec.template.spec.containers[1].resources.limits.memory
+          value: 128Mi
+
+  - it: reads the key pair from the store
+    template: key.yaml
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: rustdesk-key
+      - equal:
+          path: spec.secretStoreRef
+          value:
+            name: openbao
+            kind: ClusterSecretStore
+      - equal:
+          path: spec.data
+          value:
+            - secretKey: id_ed25519
+              remoteRef:
+                key: rustdesk/key
+                property: private_key
+            - secretKey: id_ed25519.pub
+              remoteRef:
+                key: rustdesk/key
+                property: public_key
+
+  - it: keeps the data volume claim on removal
+    template: pvc.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: rustdesk-data
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec.storageClassName
+          value: longhorn
+      - equal:
+          path: spec.resources.requests.storage
+          value: 1Gi
+
+  - it: takes the storage class and size from the values
+    template: pvc.yaml
+    set:
+      storage.storageClass: fast
+      storage.size: 5Gi
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: fast
+      - equal:
+          path: spec.resources.requests.storage
+          value: 5Gi
+
+  - it: pins both addresses on a dual stack LoadBalancer
+    template: service.yaml
+    asserts:
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.ipFamilyPolicy
+          value: RequireDualStack
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.10,2001:db8::10
+
+  - it: exposes the six server ports
+    template: service.yaml
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: nat-test
+              port: 21115
+              targetPort: nat-test
+              protocol: TCP
+            - name: id-tcp
+              port: 21116
+              targetPort: id-tcp
+              protocol: TCP
+            - name: id-udp
+              port: 21116
+              targetPort: id-udp
+              protocol: UDP
+            - name: relay
+              port: 21117
+              targetPort: relay
+              protocol: TCP
+            - name: web-id
+              port: 21118
+              targetPort: web-id
+              protocol: TCP
+            - name: web-relay
+              port: 21119
+              targetPort: web-relay
+              protocol: TCP
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a key refresh interval
+    template: key.yaml
+    set:
+      key.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: key.refreshInterval is required
+
+  - it: fails without a key store
+    template: key.yaml
+    set:
+      key.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: key.store is required
+
+  - it: fails without a key path
+    template: key.yaml
+    set:
+      key.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: key.key is required
+
+  - it: fails without a storage class
+    template: pvc.yaml
+    set:
+      storage.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.storageClass is required
+
+  - it: fails without a storage size
+    template: pvc.yaml
+    set:
+      storage.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.size is required
+
+  - it: fails without an IPv4 address
+    template: service.yaml
+    set:
+      loadBalancerIP: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: loadBalancerIP is required, the router's record and forward point at it
+
+  - it: fails without an IPv6 address
+    template: service.yaml
+    set:
+      loadBalancerIPv6: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: loadBalancerIPv6 is required, the router's record and forward point at it

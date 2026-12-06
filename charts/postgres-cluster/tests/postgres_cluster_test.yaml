@@ -1,0 +1,471 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: postgres-cluster
+templates:
+  - cluster.yaml
+  - credentials.yaml
+  - object-store.yaml
+  - pod-monitor.yaml
+  - scheduled-backup.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: app
+  namespace: app
+tests:
+  - it: renders a Cluster that is kept on removal
+    template: cluster.yaml
+    asserts:
+      - isKind:
+          of: Cluster
+      - equal:
+          path: metadata.name
+          value: app-db
+      - equal:
+          path: metadata.namespace
+          value: app
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/instance: app
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: runs two instances on separate nodes without a superuser secret
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.instances
+          value: 2
+      - equal:
+          path: spec.enableSuperuserAccess
+          value: false
+      - equal:
+          path: spec.affinity
+          value:
+            enablePodAntiAffinity: true
+            podAntiAffinityType: required
+            topologyKey: kubernetes.io/hostname
+      - equal:
+          path: spec.storage
+          value:
+            storageClass: longhorn-local
+            size: 10Gi
+
+  - it: archives WAL through the plugin named after the cluster
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.plugins
+          value:
+            - name: barman-cloud.cloudnative-pg.io
+              isWALArchiver: true
+              parameters:
+                barmanObjectName: app-db
+
+  - it: bootstraps an empty database with initdb
+    template: cluster.yaml
+    asserts:
+      - equal:
+          path: spec.bootstrap.initdb
+          value:
+            database: app
+            owner: app
+            secret:
+              name: app-db-owner
+      - notExists:
+          path: spec.bootstrap.recovery
+      - notExists:
+          path: spec.externalClusters
+      - notExists:
+          path: spec.postgresql
+
+  - it: promotes the owner and creates extensions once at initdb
+    template: cluster.yaml
+    set:
+      cluster.ownerSuperuser: true
+      cluster.databaseExtensions:
+        - vchord
+    asserts:
+      - equal:
+          path: spec.bootstrap.initdb.postInitApplicationSQL
+          value:
+            - ALTER ROLE app SUPERUSER
+            - CREATE EXTENSION IF NOT EXISTS vchord CASCADE
+
+  - it: mounts extension images and preloads libraries
+    template: cluster.yaml
+    set:
+      cluster.sharedPreloadLibraries:
+        - vchord.so
+      cluster.extensions:
+        - name: vchord
+          image: registry.example/vchord@sha256:abc
+          extensionControlPath: usr/share/postgresql/18
+          dynamicLibraryPath: usr/lib/postgresql/18/lib
+        - name: plain
+          image: registry.example/plain@sha256:def
+    asserts:
+      - equal:
+          path: spec.postgresql.shared_preload_libraries
+          value:
+            - vchord.so
+      - equal:
+          path: spec.postgresql.extensions
+          value:
+            - name: vchord
+              image:
+                reference: registry.example/vchord@sha256:abc
+              extension_control_path:
+                - usr/share/postgresql/18
+              dynamic_library_path:
+                - usr/lib/postgresql/18/lib
+            - name: plain
+              image:
+                reference: registry.example/plain@sha256:def
+
+  - it: bootstraps from another cluster's backups
+    template: cluster.yaml
+    set:
+      restore.source: old-db
+      restore.targetTime: "2026-01-02T03:04:05Z"
+    asserts:
+      - equal:
+          path: spec.bootstrap.recovery
+          value:
+            source: old-db
+            database: app
+            owner: app
+            secret:
+              name: app-db-owner
+            recoveryTarget:
+              targetTime: "2026-01-02T03:04:05Z"
+      - equal:
+          path: spec.externalClusters
+          value:
+            - name: old-db
+              plugin:
+                name: barman-cloud.cloudnative-pg.io
+                parameters:
+                  barmanObjectName: app-db
+                  serverName: old-db
+      - notExists:
+          path: spec.bootstrap.initdb
+
+  - it: restores to the latest state without a target time
+    template: cluster.yaml
+    set:
+      restore.source: old-db
+    asserts:
+      - notExists:
+          path: spec.bootstrap.recovery.recoveryTarget
+
+  - it: reads the owner password into a basic-auth Secret
+    template: credentials.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: app-db-owner
+      - equal:
+          path: spec.target.template
+          value:
+            type: kubernetes.io/basic-auth
+            metadata:
+              labels:
+                cnpg.io/reload: "true"
+      - equal:
+          path: spec.data
+          value:
+            - secretKey: username
+              remoteRef:
+                key: app/postgres
+                property: username
+            - secretKey: password
+              remoteRef:
+                key: app/postgres
+                property: password
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: reads the offsite key into its own Secret
+    template: credentials.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: app-db-offsite
+      - equal:
+          path: spec.data
+          value:
+            - secretKey: ACCESS_KEY_ID
+              remoteRef:
+                key: backup/postgres
+                property: access_key
+            - secretKey: ACCESS_SECRET_KEY
+              remoteRef:
+                key: backup/postgres
+                property: secret_key
+
+  - it: writes backups under the namespace of the release
+    template: object-store.yaml
+    asserts:
+      - isKind:
+          of: ObjectStore
+      - equal:
+          path: spec.configuration.destinationPath
+          value: s3://postgres-backups/app/
+      - equal:
+          path: spec.configuration.endpointURL
+          value: https://offsite.example.invalid
+      - equal:
+          path: spec.retentionPolicy
+          value: 14d
+      - equal:
+          path: spec.configuration.s3Credentials.accessKeyId.name
+          value: app-db-offsite
+      - contains:
+          path: spec.instanceSidecarConfiguration.env
+          content:
+            name: AWS_DEFAULT_REGION
+            value: eu-central
+      - contains:
+          path: spec.instanceSidecarConfiguration.env
+          content:
+            name: AWS_REQUEST_CHECKSUM_CALCULATION
+            value: when_required
+
+  - it: scrapes the instances of the cluster
+    template: pod-monitor.yaml
+    asserts:
+      - isKind:
+          of: PodMonitor
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            cnpg.io/cluster: app-db
+      - equal:
+          path: spec.podMetricsEndpoints
+          value:
+            - port: metrics
+
+  - it: takes a base backup right after the cluster is up
+    template: scheduled-backup.yaml
+    asserts:
+      - isKind:
+          of: ScheduledBackup
+      - equal:
+          path: spec.schedule
+          value: "0 0 3 * * *"
+      - equal:
+          path: spec.immediate
+          value: true
+      - equal:
+          path: spec.cluster.name
+          value: app-db
+      - equal:
+          path: spec.pluginConfiguration.name
+          value: barman-cloud.cloudnative-pg.io
+
+  - it: fails without a cluster name
+    template: scheduled-backup.yaml
+    set:
+      cluster.name: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.name is required
+
+  - it: fails for no instances
+    template: cluster.yaml
+    set:
+      cluster.instances: 0
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.instances must be at least 1
+
+  - it: fails without an image
+    template: cluster.yaml
+    set:
+      cluster.imageName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.imageName is required
+
+  - it: fails without a storage class
+    template: cluster.yaml
+    set:
+      cluster.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.storageClass is required
+
+  - it: fails without a size
+    template: cluster.yaml
+    set:
+      cluster.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.size is required
+
+  - it: fails without a database
+    template: cluster.yaml
+    set:
+      cluster.database: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.database is required
+
+  - it: fails without an owner
+    template: cluster.yaml
+    set:
+      cluster.owner: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.owner is required
+
+  - it: fails without a database for a restore
+    template: cluster.yaml
+    set:
+      restore.source: old-db
+      cluster.database: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.database is required
+
+  - it: fails without an owner for a restore
+    template: cluster.yaml
+    set:
+      restore.source: old-db
+      cluster.owner: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: cluster.owner is required
+
+  - it: fails for an extension without a name
+    template: cluster.yaml
+    set:
+      cluster.extensions:
+        - image: registry.example/x@sha256:abc
+    asserts:
+      - failedTemplate:
+          errorMessage: every cluster.extensions entry needs a name
+
+  - it: fails for an extension without an image
+    template: cluster.yaml
+    set:
+      cluster.extensions:
+        - name: vchord
+    asserts:
+      - failedTemplate:
+          errorMessage: every cluster.extensions entry needs an image
+
+  - it: fails without a credentials refresh interval
+    template: credentials.yaml
+    set:
+      credentials.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: credentials.refreshInterval is required
+
+  - it: fails without a credentials store
+    template: credentials.yaml
+    set:
+      credentials.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: credentials.store is required
+
+  - it: fails without a credentials key
+    template: credentials.yaml
+    set:
+      credentials.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: credentials.key is required
+
+  - it: fails without an offsite refresh interval
+    template: credentials.yaml
+    set:
+      offsite.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.refreshInterval is required
+
+  - it: fails without an offsite store
+    template: credentials.yaml
+    set:
+      offsite.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.store is required
+
+  - it: fails without an offsite key
+    template: credentials.yaml
+    set:
+      offsite.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.key is required
+
+  - it: fails without an offsite access property
+    template: credentials.yaml
+    set:
+      offsite.accessProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.accessProperty is required
+
+  - it: fails without an offsite secret property
+    template: credentials.yaml
+    set:
+      offsite.secretProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.secretProperty is required
+
+  - it: fails without a retention
+    template: object-store.yaml
+    set:
+      backup.retention: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: backup.retention is required
+
+  - it: fails without a bucket
+    template: object-store.yaml
+    set:
+      offsite.bucket: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.bucket is required
+
+  - it: fails without an endpoint
+    template: object-store.yaml
+    set:
+      offsite.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.endpoint is required
+
+  - it: fails without a region
+    template: object-store.yaml
+    set:
+      offsite.region: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.region is required
+
+  - it: fails without a backup schedule
+    template: scheduled-backup.yaml
+    set:
+      backup.schedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: backup.schedule is required

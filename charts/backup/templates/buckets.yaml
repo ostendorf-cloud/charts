@@ -1,0 +1,111 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One CronJob per opted in SeaweedFS bucket, mirroring it into a prefix of the
+offsite bucket (ADR 40).
+
+sync, not copy: the offsite prefix ends up as the bucket is now, so a deleted
+object disappears there too. That is the trade of a mirror, and it is the right
+one here, where Longhorn and the etcd snapshots cover the "someone deleted
+everything" case and this covers "the house is gone".
+
+--checksum rather than the default modification time comparison: SeaweedFS and
+Hetzner do not agree on mtime for objects written through the S3 API, and
+rclone would re-upload everything on every run.
+
+Two S3 remotes in one process, so the credentials of both are in the pod, from
+two Secrets: the offsite key of the seaweedfs consumer, which External Secrets
+keeps in step with OpenBao, and the SeaweedFS admin, which the helm module
+generates. SeaweedFS has no read only role across buckets (ADR 33). The etcd key
+is not in this pod.
+*/ -}}
+{{- range $bucket, $config := .Values.bucketCopies.buckets }}
+---
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ $.Release.Name }}-bucket-{{ $bucket }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  schedule: {{ required (printf "buckets.%s.schedule is required" $bucket) $config.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          # seccompProfile as well as the rest: the backup namespace enforces
+          # the restricted pod security level, which rejects a pod without it.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: sync
+              image: {{ required "rcloneImage is required" $.Values.rcloneImage | quote }}
+              args:
+                - sync
+                - --checksum
+                - --transfers
+                - "4"
+                - source:{{ $bucket }}
+                - offsite:{{ required "bucketCopies.bucket is required" $.Values.bucketCopies.bucket }}/{{ $bucket }}
+              env:
+                - name: RCLONE_CONFIG_SOURCE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_SOURCE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_SOURCE_ENDPOINT
+                  value: {{ required "source.endpoint is required" $.Values.source.endpoint | quote }}
+                - name: RCLONE_CONFIG_SOURCE_FORCE_PATH_STYLE
+                  value: "true"
+                - name: RCLONE_CONFIG_SOURCE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Release.Name }}-source-credentials
+                      key: SOURCE_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_SOURCE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Release.Name }}-source-credentials
+                      key: SOURCE_SECRET_ACCESS_KEY
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_OFFSITE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+                  value: {{ required "offsite.endpoint is required" $.Values.offsite.endpoint | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_REGION
+                  value: {{ required "offsite.region is required" $.Values.offsite.region | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Release.Name }}-bucket-credentials
+                      key: OFFSITE_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ $.Release.Name }}-bucket-credentials
+                      key: OFFSITE_SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}
+{{- end }}

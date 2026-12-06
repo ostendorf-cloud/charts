@@ -1,0 +1,38 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Cron schedule of the deletion, in the cluster's time zone (UTC). Required.
+schedule: ""
+
+# Image with psql, the CloudNativePG PostgreSQL image of the cluster
+# (versions.postgres_image), so no other image has to be pinned. It runs as its
+# postgres user, uid 26. Required.
+image: ""
+
+# How old a row may get, as a PostgreSQL interval of whole days, months or
+# years, for example "14 months". Required. Whatever promises a period, a
+# privacy policy for example, has to change with it.
+retention: ""
+
+# The tables to prune, each by its created_at column. Lowercase SQL
+# identifiers only; one statement per table, all in one transaction, so a
+# missing table fails the run instead of being skipped. Required.
+tables: []
+
+# The Secret and key holding a libpq connection URI for the application's
+# database owner, for example the DATABASE_URL the web-app chart's secretEnv
+# renders into <release>-env. Required.
+databaseUrl:
+  secretName: ""
+  key: DATABASE_URL
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 32Mi
+  limits:
+    memory: 128Mi
+
+# Set by the release to the checksum over this chart's files, so a template
+# only change becomes an upgrade (ADR 16). No template reads it.
+chartChecksum: ""

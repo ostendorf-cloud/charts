@@ -1,0 +1,47 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Image reference with tag and digest. Required. Passed in from var.versions,
+# see ADR 21.
+image: ""
+
+# Resource domain every device is advertised under, so a device becomes
+# <domain>/<name>. Required. The same domain as KubeVirt's USB host devices, so
+# everything a node hands to a workload is named the same way; the names
+# themselves must not collide with the USB ones.
+domain: ""
+
+# Devices to advertise. Each entry becomes one --device flag and therefore one
+# resource. count is per group and is how many pods may hold the device at
+# once; nothing divides the device itself, they all get the same device node.
+#
+#   devices:
+#     - name: igpu
+#       groups:
+#         - count: 4
+#           paths:
+#             - path: /dev/dri/renderD128
+#
+# A node without the path simply advertises zero of the resource, which is what
+# keeps a GPU workload off a node without a GPU.
+devices: []
+
+# Nodes this instance runs on. Empty means every node. A device that exists on
+# several vendors' hardware under the same path, such as a GPU render node,
+# needs this: otherwise one vendor's instance advertises its own resource name
+# for another vendor's device.
+nodeSelector: {}
+
+# The node's /dev, read by the plugin to discover the devices above. Pods never
+# mount this, they receive only the device nodes kubelet injects.
+hostDev: /dev
+
+# Where kubelet looks for device plugin sockets.
+pluginDirectory: /var/lib/kubelet/device-plugins
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 20Mi
+  limits:
+    memory: 64Mi

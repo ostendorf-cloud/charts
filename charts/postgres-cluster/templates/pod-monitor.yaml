@@ -1,0 +1,21 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The instances' metrics for the metrics collector's Target Allocator (ADR 48),
+plain HTTP on the exporter port CloudNativePG names metrics. Written here
+because the Cluster's own spec.monitoring.enablePodMonitor is deprecated. Kept
+with the rest, so a kept Cluster stays monitored.
+*/ -}}
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ include "postgres-cluster.name" . }}
+  {{- include "postgres-cluster.metadata" . | nindent 2 }}
+spec:
+  selector:
+    matchLabels:
+      cnpg.io/cluster: {{ include "postgres-cluster.name" . }}
+  podMetricsEndpoints:
+    - port: metrics

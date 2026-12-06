@@ -1,0 +1,62 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# socat image reference with tag and digest. Required. Passed in from
+# var.versions, see ADR 29.
+image: ""
+
+# Node the coordinator is plugged into. Required.
+node: ""
+
+# Stable path of the coordinator on the node, under /dev/serial/by-id. Required.
+# Opened through the node's live /dev on every connection, so a re-enumeration
+# of the stick is picked up by the next connection.
+device: ""
+
+# Serial speed of the coordinator. The ConBee II talks 115200.
+baudRate: 115200
+
+# Node bridge of the VM VLAN, br<vlan>, the address in CIDR notation the proxy
+# takes on it, and that VLAN's subnet. All required. The address must be
+# outside the VLAN's DHCP pool and reservations; there is no gateway, the pod's
+# default route stays on the pod network.
+bridge: ""
+address: ""
+subnet: ""
+
+# TCP port the proxy listens on, and the only client address it accepts.
+port: 6638
+client: ""
+
+# Hexdump every byte in both directions into the pod log. For debugging only.
+debug: false
+
+# Failed listen attempts, five seconds apart, before the proxy reports NotReady
+# and the watchdog starts counting. A coordinator that re-enumerates recovers
+# within a couple of attempts, so this is about lasting failures.
+failuresBeforeUnhealthy: 3
+
+# Image of the watchdog container, with tag and digest. Required. Passed in
+# from var.versions.
+watchdogImage: ""
+
+# The watchdog deletes the pod when socat has been unable to listen for
+# graceSeconds, because a pod whose secondary interface lost its address cannot
+# be repaired by restarting its container: only a new pod gets a fresh CNI ADD.
+watchdog:
+  intervalSeconds: 15
+  graceSeconds: 120
+
+  resources:
+    requests:
+      cpu: 5m
+      memory: 16Mi
+    limits:
+      memory: 32Mi
+
+resources:
+  requests:
+    cpu: 10m
+    memory: 16Mi
+  limits:
+    memory: 64Mi

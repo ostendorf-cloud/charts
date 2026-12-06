@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The addresses come from the documentation ranges.
+image: registry.example/socat:1
+watchdogImage: registry.example/curl:1
+node: node-1
+device: /dev/serial/by-id/usb-dresden_elektronik_ConBee_II-if00
+bridge: br21
+address: 192.0.2.2/24
+subnet: 192.0.2.0/24
+client: 192.0.2.3

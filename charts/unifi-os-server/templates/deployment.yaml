@@ -1,0 +1,120 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One replica, recreated rather than rolled: UniFi OS is a stateful appliance
+with its databases inside the container, and two pods on the same volumes
+would corrupt MongoDB.
+
+The pod mounts are the paths upstream persists or keeps in tmpfs. systemd runs
+as PID 1 and starts MongoDB, Postgres, RabbitMQ, nginx and the Network app.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: unifi-os-server
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: unifi-os-server
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: unifi-os-server
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      # Nothing in the pod talks to the Kubernetes API, and service link
+      # variables would end up in systemd's environment.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      containers:
+        - name: unifi-os-server
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            # systemd, mount handling and the bundled services' network setup
+            # need it. The namespace is privileged for this pod alone.
+            privileged: true
+          env:
+            {{- with .Values.systemIp }}
+            - name: UOS_SYSTEM_IP
+              value: {{ . | quote }}
+            {{- end }}
+          ports:
+            {{- range $name, $port := .Values.ports }}
+            {{- if $port.enabled }}
+            - name: {{ $name | trunc 15 | trimSuffix "-" }}
+              containerPort: {{ $port.targetPort | int }}
+              protocol: {{ $port.protocol }}
+            {{- end }}
+            {{- end }}
+          # The bundled nginx answers /api/ping on plain HTTP inside the pod.
+          startupProbe:
+            httpGet:
+              path: /api/ping
+              port: 80
+            periodSeconds: {{ .Values.probes.startup.periodSeconds }}
+            failureThreshold: {{ .Values.probes.startup.failureThreshold }}
+          livenessProbe:
+            httpGet:
+              path: /api/ping
+              port: 80
+            periodSeconds: {{ .Values.probes.liveness.periodSeconds }}
+            timeoutSeconds: 10
+            failureThreshold: {{ .Values.probes.liveness.failureThreshold }}
+          readinessProbe:
+            httpGet:
+              path: /api/ping
+              port: 80
+            periodSeconds: {{ .Values.probes.readiness.periodSeconds }}
+            timeoutSeconds: 5
+            failureThreshold: {{ .Values.probes.readiness.failureThreshold }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            {{- if .Values.cgroup.hostMount }}
+            - name: cgroup
+              mountPath: /sys/fs/cgroup
+            {{- end }}
+            - { name: run, mountPath: /run }
+            - { name: run-lock, mountPath: /run/lock }
+            - { name: tmp, mountPath: /tmp }
+            - { name: journal, mountPath: /var/lib/journal }
+            - { name: unifi-tmp, mountPath: /var/opt/unifi/tmp }
+            - { name: data, mountPath: /persistent, subPath: persistent }
+            - { name: data, mountPath: /var/log, subPath: log }
+            - { name: data, mountPath: /data, subPath: data }
+            - { name: data, mountPath: /srv, subPath: srv }
+            - { name: data, mountPath: /var/lib/unifi, subPath: unifi }
+            - { name: data, mountPath: /etc/rabbitmq/ssl, subPath: rabbitmq-ssl }
+            - { name: mongo, mountPath: /var/lib/mongodb }
+      volumes:
+        {{- if .Values.cgroup.hostMount }}
+        - name: cgroup
+          hostPath:
+            path: /sys/fs/cgroup
+            type: Directory
+        {{- end }}
+        - { name: run, emptyDir: { medium: Memory } }
+        - { name: run-lock, emptyDir: { medium: Memory } }
+        - { name: tmp, emptyDir: { medium: Memory } }
+        - { name: journal, emptyDir: { medium: Memory } }
+        - { name: unifi-tmp, emptyDir: { medium: Memory, sizeLimit: 64Mi } }
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+        - name: mongo
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-mongo

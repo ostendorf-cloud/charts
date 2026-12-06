@@ -1,0 +1,9 @@
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "ExternalSecret data entries name the key in the target Secret, they hold no value."
+condition = "AND"
+regexTarget = "line"
+paths = ['''charts/rustdesk/(templates/key|tests/rustdesk_test)\.yaml''']
+regexes = ['''secretKey:\s*id_ed25519(\.pub)?''']

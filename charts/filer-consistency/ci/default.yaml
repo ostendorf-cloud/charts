@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The three values without a default. The render never reaches a filer.
+image: registry.example/seaweedfs:1
+filer:
+  service: seaweedfs-filer
+  podPrefix: seaweedfs-filer

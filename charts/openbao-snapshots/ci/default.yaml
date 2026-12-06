@@ -1,0 +1,14 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The render never reaches OpenBao or a bucket.
+baoImage: registry.example/openbao:1
+rcloneImage: registry.example/rclone:1
+baoAddr: http://openbao-active.openbao.svc:8200
+authPath: kubernetes-main
+offsite:
+  endpoint: https://offsite.example.invalid
+  region: eu-central
+  bucket: openbao-snapshots
+  store: openbao
+  key: backup/openbao

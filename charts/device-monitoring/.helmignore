@@ -1,0 +1,2 @@
+# The generator's input, read by make snmp-generate, not by the chart.
+generator/

@@ -1,0 +1,122 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+hbbs and hbbr in one pod, as on the docker host: they share the data directory
+and the key, and one LoadBalancer carries both. One replica on a ReadWriteOnce
+volume, so Recreate.
+*/ -}}
+{{- define "rustdesk.keyMounts" -}}
+- name: data
+  mountPath: /root
+- name: key
+  mountPath: /root/id_ed25519
+  subPath: id_ed25519
+  readOnly: true
+- name: key
+  mountPath: /root/id_ed25519.pub
+  subPath: id_ed25519.pub
+  readOnly: true
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: rustdesk
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: rustdesk
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: rustdesk
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+        - name: key
+          secret:
+            secretName: {{ .Release.Name }}-key
+            defaultMode: 0400
+      containers:
+        # ID and rendezvous server: 21115 NAT test, 21116 TCP and UDP for
+        # registration, heartbeats and hole punching, 21118 web clients.
+        - name: hbbs
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["hbbs"]
+          workingDir: /root
+          ports:
+            - name: nat-test
+              containerPort: 21115
+              protocol: TCP
+            - name: id-tcp
+              containerPort: 21116
+              protocol: TCP
+            - name: id-udp
+              containerPort: 21116
+              protocol: UDP
+            - name: web-id
+              containerPort: 21118
+              protocol: TCP
+          volumeMounts:
+            {{- include "rustdesk.keyMounts" . | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: id-tcp
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: id-tcp
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        # Relay: 21117 for clients, 21119 web clients.
+        - name: hbbr
+          image: {{ .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["hbbr"]
+          workingDir: /root
+          ports:
+            - name: relay
+              containerPort: 21117
+              protocol: TCP
+            - name: web-relay
+              containerPort: 21119
+              protocol: TCP
+          volumeMounts:
+            {{- include "rustdesk.keyMounts" . | nindent 12 }}
+          readinessProbe:
+            tcpSocket:
+              port: relay
+            periodSeconds: 10
+          livenessProbe:
+            tcpSocket:
+              port: relay
+            periodSeconds: 30
+          securityContext:
+            allowPrivilegeEscalation: false
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

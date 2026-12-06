@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: rustdesk
+description: >-
+  RustDesk's self hosted server: hbbs (ID and rendezvous) and hbbr (relay) in
+  one pod on their own LoadBalancer, the key pair from OpenBao (ADR 56).
+type: application
+version: 0.1.0

@@ -1,0 +1,47 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Devices outside the cluster in the monitoring stack (ADR 57): the MikroTik
+# router, core switch and access point, and TrueNAS, polled over SNMPv3 by the
+# snmp_exporter release; the router's API read by MKTXP.
+
+snmp:
+  # The snmp_exporter Service the Probes send the metrics collector to.
+  prober: ""
+  interval: 60s
+  scrapeTimeout: 30s
+
+  # The Secret holding auths.yml, one SNMPv3 auth per device, which
+  # snmp_exporter reads as a second config file. External Secrets writes it
+  # from the passwords each device module stored in OpenBao.
+  authsSecret: snmp-exporter-auths
+  refreshInterval: 1h
+
+  # The ConfigMap with the generated vendor modules (files/snmp-*.yml),
+  # snmp_exporter's third config file. Rendered only when a module file exists.
+  modulesConfigMap: snmp-exporter-modules
+
+  # One Probe and one auth per device, keyed by the device's short name, which
+  # is also the auth's name and the device label:
+  #   router-1:
+  #     hostname: router-1.ostendorf.systems   # becomes instance
+  #     address: 10.10.0.251                   # what is polled, IPv4
+  #     modules: [if_mib, system, mikrotik]    # snmp_exporter modules
+  #     store: openbao-router                  # ClusterSecretStore of the mount
+  #     key: snmp                              # path in it: username,
+  #                                            # auth_password, priv_password
+  devices: {}
+
+mktxp:
+  enabled: false
+  image: ""
+  refreshInterval: 1h
+  # The router MKTXP reads through its API (port 8728), and where its login
+  # is: a path holding username and password.
+  router:
+    name: ""
+    address: ""
+    store: ""
+    key: ""
+
+chartChecksum: ""

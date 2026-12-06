@@ -1,0 +1,251 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: openbao-snapshots
+templates:
+  - credentials.yaml
+  - snapshots.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: openbao-snapshots
+  namespace: openbao-snapshots
+tests:
+  - it: renders the offsite key as an ExternalSecret
+    template: credentials.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: openbao-snapshots-credentials
+      - equal:
+          path: spec.secretStoreRef
+          value:
+            name: openbao
+            kind: ClusterSecretStore
+      - equal:
+          path: spec.data
+          value:
+            - secretKey: OFFSITE_ACCESS_KEY_ID
+              remoteRef:
+                key: backup/openbao
+                property: access_key
+            - secretKey: OFFSITE_SECRET_ACCESS_KEY
+              remoteRef:
+                key: backup/openbao
+                property: secret_key
+
+  - it: renders the ServiceAccount the login uses
+    template: credentials.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: metadata.name
+          value: openbao-snapshots
+
+  - it: logs in with the configured auth path and role
+    template: snapshots.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: CronJob
+      - equal:
+          path: spec.schedule
+          value: "0 4 * * *"
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.serviceAccountName
+          value: openbao-snapshots
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.initContainers[0].env
+          value:
+            - name: BAO_ADDR
+              value: http://openbao-active.openbao.svc:8200
+            - name: BAO_AUTH_PATH
+              value: kubernetes-main
+            - name: BAO_ROLE
+              value: openbao-snapshots
+
+  - it: uploads the snapshot directory to the bucket
+    template: snapshots.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value:
+            - copy
+            - /snapshots
+            - offsite:openbao-snapshots
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.volumes[0].emptyDir.medium
+          value: Memory
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+            value: https://offsite.example.invalid
+
+  - it: renders the prune CronJob with the retention in days
+    template: snapshots.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: metadata.name
+          value: openbao-snapshots-prune
+      - equal:
+          path: spec.schedule
+          value: "30 4 * * *"
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args
+          value:
+            - delete
+            - --min-age
+            - 30d
+            - offsite:openbao-snapshots
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: honours a different retention
+    template: snapshots.yaml
+    documentIndex: 1
+    set:
+      retainDays: 7
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].args[2]
+          value: 7d
+
+  - it: fails without a refresh interval
+    template: credentials.yaml
+    set:
+      offsite.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.refreshInterval is required
+
+  - it: fails without a store
+    template: credentials.yaml
+    set:
+      offsite.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.store is required
+
+  - it: fails without a key
+    template: credentials.yaml
+    set:
+      offsite.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.key is required
+
+  - it: fails without an access property
+    template: credentials.yaml
+    set:
+      offsite.accessProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.accessProperty is required
+
+  - it: fails without a secret property
+    template: credentials.yaml
+    set:
+      offsite.secretProperty: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.secretProperty is required
+
+  - it: fails without a snapshot schedule
+    template: snapshots.yaml
+    set:
+      schedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: schedule is required
+
+  - it: fails without the bao image
+    template: snapshots.yaml
+    set:
+      baoImage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: baoImage is required
+
+  - it: fails without the bao address
+    template: snapshots.yaml
+    set:
+      baoAddr: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: baoAddr is required
+
+  - it: fails without the auth path
+    template: snapshots.yaml
+    set:
+      authPath: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: authPath is required
+
+  - it: fails without a role
+    template: snapshots.yaml
+    set:
+      role: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: role is required
+
+  - it: fails without the rclone image
+    template: snapshots.yaml
+    set:
+      rcloneImage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: rcloneImage is required
+
+  - it: fails without a bucket
+    template: snapshots.yaml
+    set:
+      offsite.bucket: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.bucket is required
+
+  - it: fails without an endpoint
+    template: snapshots.yaml
+    set:
+      offsite.endpoint: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.endpoint is required
+
+  - it: fails without a region
+    template: snapshots.yaml
+    set:
+      offsite.region: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: offsite.region is required
+
+  - it: fails without a prune schedule
+    template: snapshots.yaml
+    set:
+      pruneSchedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: pruneSchedule is required
+
+  - it: fails without a retention
+    template: snapshots.yaml
+    set:
+      retainDays: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: retainDays is required

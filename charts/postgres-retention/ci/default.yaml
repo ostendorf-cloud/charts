@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The render never reaches a database.
+schedule: "0 3 * * *"
+image: registry.example/postgresql:18
+retention: 14 months
+tables:
+  - visits
+  - sessions
+databaseUrl:
+  secretName: app-env

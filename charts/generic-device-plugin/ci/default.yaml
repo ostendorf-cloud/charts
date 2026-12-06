@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One device. The render never reaches a node.
+image: registry.example/generic-device-plugin:1
+domain: example.invalid
+devices:
+  - name: igpu
+    groups:
+      - count: 4
+        paths:
+          - path: /dev/dri/renderD128

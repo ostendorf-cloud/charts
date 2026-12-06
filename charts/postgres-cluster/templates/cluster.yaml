@@ -1,0 +1,119 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The cluster itself (ADR 44). Kept on release removal with everything else
+here: deleting a Cluster deletes its volumes, and a database leaving with a
+removed tfvars entry is the one mistake the offsite backups would then have to
+repair.
+*/ -}}
+{{- $instances := int .Values.cluster.instances }}
+{{- if lt $instances 1 }}
+{{- fail "cluster.instances must be at least 1" }}
+{{- end }}
+apiVersion: postgresql.cnpg.io/v1
+kind: Cluster
+metadata:
+  name: {{ include "postgres-cluster.name" . }}
+  {{- include "postgres-cluster.metadata" . | nindent 2 }}
+spec:
+  instances: {{ $instances }}
+  imageName: {{ required "cluster.imageName is required" .Values.cluster.imageName | quote }}
+
+  # The superuser stays without a password Secret, CloudNativePG's default:
+  # nothing here logs in as postgres over the network.
+  enableSuperuserAccess: false
+
+  storage:
+    storageClass: {{ required "cluster.storageClass is required" .Values.cluster.storageClass | quote }}
+    size: {{ required "cluster.size is required" .Values.cluster.size | quote }}
+
+  # One instance per node, never two on one: with longhorn-local each volume
+  # is bound to its node, so a shared node would lose both copies at once.
+  affinity:
+    enablePodAntiAffinity: true
+    podAntiAffinityType: required
+    topologyKey: kubernetes.io/hostname
+
+{{- if or .Values.cluster.sharedPreloadLibraries .Values.cluster.extensions }}
+  # Extensions the base image does not carry, as read only image volumes, and
+  # the libraries PostgreSQL preloads (ADR 76). A changed list rolls the
+  # instances, standbys first.
+  postgresql:
+{{- if .Values.cluster.sharedPreloadLibraries }}
+    shared_preload_libraries:
+{{- range .Values.cluster.sharedPreloadLibraries }}
+      - {{ . | quote }}
+{{- end }}
+{{- end }}
+{{- if .Values.cluster.extensions }}
+    extensions:
+{{- range .Values.cluster.extensions }}
+      - name: {{ required "every cluster.extensions entry needs a name" .name | quote }}
+        image:
+          reference: {{ required "every cluster.extensions entry needs an image" .image | quote }}
+{{- if .extensionControlPath }}
+        extension_control_path:
+          - {{ .extensionControlPath | quote }}
+{{- end }}
+{{- if .dynamicLibraryPath }}
+        dynamic_library_path:
+          - {{ .dynamicLibraryPath | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+
+  plugins:
+    - name: {{ include "postgres-cluster.plugin" . }}
+      isWALArchiver: true
+      parameters:
+        barmanObjectName: {{ include "postgres-cluster.name" . }}
+
+  # The owner's Secret is not only read at bootstrap: the instance manager sets
+  # the owner's password from it on every reconcile, and cnpg.io/reload on the
+  # Secret makes that immediate. A managed role for the owner would only
+  # repeat it, and reset the attributes it does not list.
+  bootstrap:
+{{- if .Values.restore.source }}
+    recovery:
+      source: {{ .Values.restore.source | quote }}
+      database: {{ required "cluster.database is required" .Values.cluster.database | quote }}
+      owner: {{ required "cluster.owner is required" .Values.cluster.owner | quote }}
+      secret:
+        name: {{ include "postgres-cluster.name" . }}-owner
+{{- if .Values.restore.targetTime }}
+      recoveryTarget:
+        targetTime: {{ .Values.restore.targetTime | quote }}
+{{- end }}
+
+  # The source is read through this cluster's own ObjectStore: both write
+  # under the namespace, and serverName picks the source's backups.
+  externalClusters:
+    - name: {{ .Values.restore.source | quote }}
+      plugin:
+        name: {{ include "postgres-cluster.plugin" . }}
+        parameters:
+          barmanObjectName: {{ include "postgres-cluster.name" . }}
+          serverName: {{ .Values.restore.source | quote }}
+{{- else }}
+    initdb:
+      database: {{ required "cluster.database is required" .Values.cluster.database | quote }}
+      owner: {{ required "cluster.owner is required" .Values.cluster.owner | quote }}
+      secret:
+        name: {{ include "postgres-cluster.name" . }}-owner
+{{- if or .Values.cluster.ownerSuperuser .Values.cluster.databaseExtensions }}
+
+      # Run once, in the new database, as the superuser. A cluster restored
+      # from backups takes this path not at all: its role attributes and its
+      # extensions come back with the data.
+      postInitApplicationSQL:
+{{- if .Values.cluster.ownerSuperuser }}
+        - ALTER ROLE {{ required "cluster.owner is required" .Values.cluster.owner }} SUPERUSER
+{{- end }}
+{{- range .Values.cluster.databaseExtensions }}
+        - CREATE EXTENSION IF NOT EXISTS {{ . }} CASCADE
+{{- end }}
+{{- end }}
+{{- end }}

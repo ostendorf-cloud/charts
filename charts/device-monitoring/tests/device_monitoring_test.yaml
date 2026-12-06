@@ -1,0 +1,324 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: device-monitoring
+templates:
+  - mktxp.yaml
+  - modules.yaml
+  - probes.yaml
+  - snmp-auths.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: device-monitoring
+  namespace: monitoring
+tests:
+  - it: renders one Probe per device
+    template: probes.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - isKind:
+          of: Probe
+      - equal:
+          path: metadata.name
+          value: snmp-nas-1
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: snmp-router-1
+        documentIndex: 1
+
+  - it: points a Probe at the prober with its modules and auth
+    template: probes.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.jobName
+          value: snmp
+      - equal:
+          path: spec.prober
+          value:
+            url: snmp-exporter.monitoring.svc:9116
+            path: /snmp
+      - equal:
+          path: spec.module
+          value: if_mib,system,mikrotik
+      - equal:
+          path: spec.params
+          value:
+            - name: auth
+              values:
+                - router-1
+      - equal:
+          path: spec.targets.staticConfig.static
+          value:
+            - 192.0.2.1
+      - equal:
+          path: spec.targets.staticConfig.labels.device
+          value: router-1
+      - equal:
+          path: spec.targets.staticConfig.relabelingConfigs[0]
+          value:
+            targetLabel: instance
+            replacement: router-1.example.invalid
+      - equal:
+          path: spec.interval
+          value: 60s
+
+  - it: renders the auths Secret with one authPriv entry per device
+    template: snmp-auths.yaml
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: snmp-exporter-auths
+      - matchRegex:
+          path: spec.target.template.data["auths.yml"]
+          pattern: 'router-1:\n    version: 3\n    security_level: authPriv'
+      - matchRegex:
+          path: spec.target.template.data["auths.yml"]
+          pattern: 'username: \{\{ index . "nas-1_username" \| quote \}\}'
+      - lengthEqual:
+          path: spec.data
+          count: 6
+      - contains:
+          path: spec.data
+          content:
+            secretKey: router-1_auth_password
+            sourceRef:
+              storeRef:
+                name: openbao-router
+                kind: ClusterSecretStore
+            remoteRef:
+              key: snmp
+              property: auth_password
+
+  - it: names the auths Secret from the value
+    template: snmp-auths.yaml
+    set:
+      snmp.authsSecret: custom-auths
+    asserts:
+      - equal:
+          path: metadata.name
+          value: custom-auths
+      - equal:
+          path: spec.target.name
+          value: custom-auths
+
+  - it: renders the modules ConfigMap from the shipped file
+    template: modules.yaml
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: snmp-exporter-modules
+      - isNotEmpty:
+          path: data["snmp-truenas.yml"]
+
+  - it: renders MKTXP login, Deployment, Service and ServiceMonitor
+    template: mktxp.yaml
+    asserts:
+      - hasDocuments:
+          count: 4
+      - isKind:
+          of: ExternalSecret
+        documentIndex: 0
+      - isKind:
+          of: Deployment
+        documentIndex: 1
+      - isKind:
+          of: Service
+        documentIndex: 2
+      - isKind:
+          of: ServiceMonitor
+        documentIndex: 3
+
+  - it: reads the router login from its store
+    template: mktxp.yaml
+    documentIndex: 0
+    asserts:
+      - equal:
+          path: spec.secretStoreRef
+          value:
+            name: openbao-router
+            kind: ClusterSecretStore
+      - equal:
+          path: spec.data[1].remoteRef
+          value:
+            key: mktxp
+            property: password
+      - matchRegex:
+          path: spec.target.template.data["mktxp.conf"]
+          pattern: '\[router-1\]'
+      - matchRegex:
+          path: spec.target.template.data["mktxp.conf"]
+          pattern: 'username = \{\{ .username \}\}'
+
+  - it: runs MKTXP as one replica with the configured image
+    template: mktxp.yaml
+    documentIndex: 1
+    asserts:
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/mktxp:1
+      - equal:
+          path: spec.template.spec.initContainers[0].image
+          value: registry.example/mktxp:1
+
+  - it: renders nothing of MKTXP while it is off
+    template: mktxp.yaml
+    set:
+      mktxp.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails when MKTXP has no router name
+    template: mktxp.yaml
+    set:
+      mktxp.router.name: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.router.name is required
+
+  - it: fails when MKTXP has no refresh interval
+    template: mktxp.yaml
+    set:
+      mktxp.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.refreshInterval is required
+
+  - it: fails when MKTXP has no router store
+    template: mktxp.yaml
+    set:
+      mktxp.router.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.router.store is required
+
+  - it: fails when MKTXP has no router address
+    template: mktxp.yaml
+    set:
+      mktxp.router.address: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.router.address is required
+
+  - it: fails when MKTXP has no router key
+    template: mktxp.yaml
+    set:
+      mktxp.router.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.router.key is required
+
+  - it: fails when MKTXP has no image
+    template: mktxp.yaml
+    set:
+      mktxp.image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: mktxp.image is required
+
+  - it: fails without a modules ConfigMap name
+    template: modules.yaml
+    set:
+      snmp.modulesConfigMap: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.modulesConfigMap is required
+
+  - it: fails for a device address that is not IPv4
+    template: probes.yaml
+    set:
+      snmp.devices.router-1.address: router-1.example.invalid
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.devices.router-1.address must be an IPv4 address, SNMP is polled over IPv4
+
+  - it: fails for a device without modules
+    template: probes.yaml
+    set:
+      snmp.devices.router-1.modules: []
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.devices.router-1.modules must not be empty
+
+  - it: fails for a device without a hostname
+    template: probes.yaml
+    set:
+      snmp.devices.router-1.hostname: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.devices.router-1.hostname is required
+
+  - it: fails without a prober
+    template: probes.yaml
+    set:
+      snmp.prober: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.prober is required
+
+  - it: fails without an interval
+    template: probes.yaml
+    set:
+      snmp.interval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.interval is required
+
+  - it: fails without a scrape timeout
+    template: probes.yaml
+    set:
+      snmp.scrapeTimeout: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.scrapeTimeout is required
+
+  - it: fails without devices
+    template: snmp-auths.yaml
+    set:
+      snmp.devices: null
+    asserts:
+      - failedTemplate:
+          errorMessage: "snmp.devices must not be empty: snmp_exporter reads auths.yml at start"
+
+  - it: fails without an auths Secret name
+    template: snmp-auths.yaml
+    set:
+      snmp.authsSecret: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.authsSecret is required
+
+  - it: fails without an auths refresh interval
+    template: snmp-auths.yaml
+    set:
+      snmp.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.refreshInterval is required
+
+  - it: fails for a device without a store
+    template: snmp-auths.yaml
+    set:
+      snmp.devices.router-1.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.devices.router-1.store is required
+
+  - it: fails for a device without a key
+    template: snmp-auths.yaml
+    set:
+      snmp.devices.router-1.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: snmp.devices.router-1.key is required

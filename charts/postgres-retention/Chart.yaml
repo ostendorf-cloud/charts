@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: postgres-retention
+description: >-
+  A CronJob that deletes rows older than a retention period from an
+  application's PostgreSQL tables, for apps that keep visitor data and offer no
+  retention of their own (ADR 68).
+type: application
+version: 0.1.0

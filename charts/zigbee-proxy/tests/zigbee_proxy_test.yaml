@@ -1,0 +1,318 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: zigbee-proxy
+templates:
+  - network-attachment.yaml
+  - rbac.yaml
+  - statefulset.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: zigbee
+  namespace: vms
+tests:
+  - it: renders a bridge attachment with one fixed address
+    template: network-attachment.yaml
+    asserts:
+      - isKind:
+          of: NetworkAttachmentDefinition
+      - equal:
+          path: metadata.name
+          value: zigbee
+      - matchRegex:
+          path: spec.config
+          pattern: '"bridge": "br21"'
+      - matchRegex:
+          path: spec.config
+          pattern: '"subnet": "192.0.2.0/24"'
+      - matchRegex:
+          path: spec.config
+          pattern: '"rangeStart": "192.0.2.2"'
+      - matchRegex:
+          path: spec.config
+          pattern: '"rangeEnd": "192.0.2.2"'
+      - notMatchRegex:
+          path: spec.config
+          pattern: gateway
+
+  - it: renders a ServiceAccount without a mounted token
+    template: rbac.yaml
+    documentIndex: 0
+    asserts:
+      - isKind:
+          of: ServiceAccount
+      - equal:
+          path: automountServiceAccountToken
+          value: false
+
+  - it: lets the watchdog delete exactly one pod
+    template: rbac.yaml
+    documentIndex: 1
+    asserts:
+      - isKind:
+          of: Role
+      - equal:
+          path: rules
+          value:
+            - apiGroups: [""]
+              resources: ["pods"]
+              resourceNames: ["zigbee-0"]
+              verbs: ["delete"]
+
+  - it: binds the Role to the ServiceAccount
+    template: rbac.yaml
+    documentIndex: 2
+    asserts:
+      - isKind:
+          of: RoleBinding
+      - equal:
+          path: roleRef.name
+          value: zigbee
+      - equal:
+          path: subjects
+          value:
+            - kind: ServiceAccount
+              name: zigbee
+              namespace: vms
+
+  - it: renders one replica pinned to the node
+    template: statefulset.yaml
+    asserts:
+      - isKind:
+          of: StatefulSet
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.serviceName
+          value: zigbee
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/hostname: node-1
+      - equal:
+          path: spec.template.metadata.annotations["k8s.v1.cni.cncf.io/networks"]
+          value: '[{"name": "zigbee", "interface": "vlan"}]'
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: runs socat privileged with its settings in the environment
+    template: statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: socat
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/socat:1
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.privileged
+          value: true
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: DEVICE
+            value: /host/dev/serial/by-id/usb-dresden_elektronik_ConBee_II-if00
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BAUD_RATE
+            value: "115200"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: ADDRESS
+            value: 192.0.2.2
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PORT
+            value: "6638"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: CLIENT
+            value: 192.0.2.3
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOCAT_ARGS
+            value: -d -d
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: FAILURES_BEFORE_UNHEALTHY
+            value: "3"
+
+  - it: hexdumps the traffic only with debug
+    template: statefulset.yaml
+    set:
+      debug: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: SOCAT_ARGS
+            value: -d -d -x
+
+  - it: takes the port and the baud rate from the values
+    template: statefulset.yaml
+    set:
+      port: 7000
+      baudRate: 57600
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: PORT
+            value: "7000"
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: BAUD_RATE
+            value: "57600"
+
+  - it: reports NotReady through the marker file
+    template: statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.exec.command
+          value: ["/bin/sh", "-c", "! [ -f /run/proxy/unhealthy ]"]
+
+  - it: runs the watchdog with the pod name and the grace time
+    template: statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: watchdog
+      - equal:
+          path: spec.template.spec.containers[1].image
+          value: registry.example/curl:1
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: POD
+            value: zigbee-0
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: NAMESPACE
+            value: vms
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: INTERVAL
+            value: "15"
+      - contains:
+          path: spec.template.spec.containers[1].env
+          content:
+            name: GRACE
+            value: "120"
+      - equal:
+          path: spec.template.spec.containers[1].securityContext.allowPrivilegeEscalation
+          value: false
+
+  - it: sets resources of both containers
+    template: statefulset.yaml
+    set:
+      resources:
+        limits:
+          memory: 128Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi
+      - equal:
+          path: spec.template.spec.containers[1].resources.limits.memory
+          value: 32Mi
+
+  - it: mounts the token into the watchdog alone
+    template: statefulset.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: dev
+              mountPath: /host/dev
+            - name: state
+              mountPath: /run/proxy
+      - contains:
+          path: spec.template.spec.containers[1].volumeMounts
+          content:
+            name: token
+            mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+            readOnly: true
+
+  - it: fails for an address without a prefix length
+    template: network-attachment.yaml
+    set:
+      address: 192.0.2.2
+    asserts:
+      - failedTemplate:
+          errorMessage: address needs a prefix length, for example 10.10.21.2/24
+
+  - it: fails without a bridge
+    template: network-attachment.yaml
+    set:
+      bridge: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: bridge is required
+
+  - it: fails without a subnet
+    template: network-attachment.yaml
+    set:
+      subnet: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: subnet is required
+
+  - it: fails without an address
+    template: statefulset.yaml
+    set:
+      address: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: address is required
+
+  - it: fails without a node
+    template: statefulset.yaml
+    set:
+      node: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: node is required, the coordinator is plugged into one node
+
+  - it: fails without an image
+    template: statefulset.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a device
+    template: statefulset.yaml
+    set:
+      device: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: device is required
+
+  - it: fails without a client
+    template: statefulset.yaml
+    set:
+      client: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: client is required, it is the only address the proxy accepts
+
+  - it: fails without a watchdog image
+    template: statefulset.yaml
+    set:
+      watchdogImage: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: watchdogImage is required

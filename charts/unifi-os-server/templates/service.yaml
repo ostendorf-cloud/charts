@@ -1,0 +1,55 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One LoadBalancer Service for every port, TCP and UDP mixed, on fixed addresses.
+
+Dual stack when loadBalancerIPv6 is set. The router answers the hostname with
+a static A and AAAA record; with only an A record it forwards AAAA queries
+upstream, where the public wildcard answers with a CNAME that clients then
+use for IPv4 as well.
+
+externalTrafficPolicy Local keeps the device's source address, which STUN
+reflects back to it, and makes Cilium advertise the addresses only from the
+node running the pod, so no hop through another node.
+*/ -}}
+{{- $ips := list (required "loadBalancerIP is required, devices inform to a fixed address" .Values.loadBalancerIP) }}
+{{- with .Values.loadBalancerIPv6 }}
+{{- $ips = append $ips . }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: unifi-os-server
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    lbipam.cilium.io/ips: {{ join "," $ips | quote }}
+spec:
+  type: LoadBalancer
+  {{- if .Values.loadBalancerIPv6 }}
+  ipFamilyPolicy: RequireDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  {{- else }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - IPv4
+  {{- end }}
+  externalTrafficPolicy: Local
+  selector:
+    app.kubernetes.io/name: unifi-os-server
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    {{- range $name, $port := .Values.ports }}
+    {{- if $port.enabled }}
+    - name: {{ $name }}
+      port: {{ $port.port | int }}
+      targetPort: {{ $port.targetPort | int }}
+      protocol: {{ $port.protocol }}
+    {{- end }}
+    {{- end }}

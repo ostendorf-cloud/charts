@@ -1,0 +1,40 @@
+# snmp_exporter modules for MIBs its shipped snmp.yml lacks (ADR 57), turned
+# into files/snmp-<module>.yml by `make snmp-generate`
+# (scripts/generate-snmp-modules.sh). Not part of the chart's templates.
+#
+# One module per vendor, named like the file it becomes. Upstream's own
+# generator.yml is the reference for the format.
+
+modules:
+  # TRUENAS-MIB (enterprises.50536): pool health and I/O, ARC and L2ARC, disk
+  # temperatures. Datasets come from HOST-RESOURCES (hrStorage), system figures
+  # from UCD-SNMP; both are shipped modules.
+  truenas:
+    walk:
+      - zpoolTable
+      - arc
+      - l2arc
+      - hddTempTable
+    lookups:
+      - source_indexes: [zpoolIndex]
+        lookup: zpoolName
+        drop_source_indexes: true
+      - source_indexes: [hddTempIndex]
+        lookup: hddTempDevice
+        drop_source_indexes: true
+    overrides:
+      # Labels through the lookups above, not metrics of their own.
+      zpoolName:
+        ignore: true
+      hddTempDevice:
+        ignore: true
+      # Percentages as strings; zfsArcHits and zfsArcMisses give the ratio.
+      zfsArcMissPercent:
+        ignore: true
+      zfsArcCacheHitRatio:
+        ignore: true
+      zfsArcCacheMissRatio:
+        ignore: true
+      # The MIB reports millidegrees; the rules and the dashboard read °C.
+      hddTempValue:
+        scale: 0.001
