@@ -1,0 +1,167 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One init container per bundle, then one container that waits for every CRD the
+bundles declare. Init containers rather than one container with a loop: they run
+in order, each one fails the Job on its own, and a failed download is then
+readable in the logs of the step that failed rather than somewhere in a script.
+
+The Job's name carries a hash of what it installs. A Job's spec is immutable, so
+an upgrade cannot change one in place; a new name is a new Job, and Helm removes
+the old one in the same upgrade. Nothing is re-run while the bundles, the image
+and the settings are unchanged.
+
+Server side apply, because a CRD exceeds the 256KiB that client side apply
+stores in an annotation. force-conflicts takes ownership from whoever applied
+the CRD before, which is what makes the move off the manifests chart possible
+without touching the objects by hand.
+*/ -}}
+{{- $carried := list }}
+{{- $waitFor := list }}
+{{- range .Values.bundles }}
+  {{- if and .url .gzip }}
+    {{- fail (printf "bundle %s has both url and gzip" .name) }}
+  {{- end }}
+  {{- if not (or .url .gzip) }}
+    {{- fail (printf "bundle %s has neither url nor gzip" .name) }}
+  {{- end }}
+  {{- if .gzip }}
+    {{- $carried = append $carried . }}
+  {{- end }}
+  {{- range .crds }}
+    {{- $waitFor = append $waitFor (printf "crd/%s" .) }}
+  {{- end }}
+{{- end }}
+{{- if not $waitFor }}
+  {{- fail "every bundle has to list the crds it defines" }}
+{{- end }}
+{{- $apiServerEnv := list }}
+{{- if .Values.apiServer }}
+  {{- $apiServerEnv = list
+    (dict "name" "KUBERNETES_SERVICE_HOST" "value" (splitList ":" .Values.apiServer | first))
+    (dict "name" "KUBERNETES_SERVICE_PORT" "value" (splitList ":" .Values.apiServer | last)) }}
+{{- end }}
+{{- $spec := dict "bundles" .Values.bundles "image" .Values.image "apiServer" .Values.apiServer "hostNetwork" .Values.hostNetwork }}
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: {{ .Release.Name }}-{{ $spec | toJson | sha256sum | trunc 10 }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  # Two retries. A bundle that does not apply is not going to start applying,
+  # and the release should fail rather than keep a pod restarting.
+  backoffLimit: 2
+  # The Job object is gone an hour after it succeeded. The CRDs it applied stay:
+  # nothing here owns them.
+  ttlSecondsAfterFinished: 3600
+  template:
+    spec:
+      restartPolicy: Never
+      serviceAccountName: {{ .Release.Name }}
+      # The token is what kubectl authenticates with.
+      automountServiceAccountToken: true
+      {{- if .Values.hostNetwork }}
+      hostNetwork: true
+      # The node's resolver, not the cluster's. hostNetwork is set exactly when
+      # the cluster network is not there yet, and CoreDNS is part of it.
+      dnsPolicy: Default
+      {{- end }}
+      {{- with .Values.tolerations }}
+      tolerations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65534
+        runAsGroup: 65534
+        seccompProfile:
+          type: RuntimeDefault
+      initContainers:
+        {{- range $bundle := .Values.bundles }}
+        - name: apply-{{ $bundle.name }}
+          image: {{ required "image is required" $.Values.image | quote }}
+          command:
+            - /bin/sh
+            - -ec
+            {{- if $bundle.url }}
+            - |
+              wget -qO /tmp/bundle.yaml "$URL"
+              echo "$SHA256  /tmp/bundle.yaml" | sha256sum -c -
+              kubectl apply --server-side --force-conflicts \
+                --field-manager=install-crds -f /tmp/bundle.yaml
+            {{- else }}
+            - |
+              gunzip -c /bundles/{{ $bundle.name }}.yaml.gz > /tmp/bundle.yaml
+              kubectl apply --server-side --force-conflicts \
+                --field-manager=install-crds -f /tmp/bundle.yaml
+            {{- end }}
+          {{- $env := $apiServerEnv }}
+          {{- if $bundle.url }}
+          {{- $env = concat (list
+            (dict "name" "URL" "value" $bundle.url)
+            (dict "name" "SHA256" "value" (required (printf "bundle %s needs a sha256" $bundle.name) $bundle.sha256))) $env }}
+          {{- end }}
+          {{- with $env }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+            {{- if $bundle.gzip }}
+            - name: bundles
+              mountPath: /bundles
+              readOnly: true
+            {{- end }}
+        {{- end }}
+      containers:
+        # Established is the condition that says the API server serves the kind.
+        # Without it a chart installed right after this one can still fail on a
+        # kind the API server has not caught up with.
+        - name: verify
+          image: {{ .Values.image | quote }}
+          command:
+            - kubectl
+            - wait
+            - --for=condition=Established
+            - --timeout={{ required "establishedTimeout is required" .Values.establishedTimeout }}s
+            {{- range $waitFor }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- with $apiServerEnv }}
+          env:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop:
+                - ALL
+          resources:
+            requests:
+              cpu: 50m
+              memory: 128Mi
+          volumeMounts:
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: tmp
+          emptyDir: {}
+        {{- if $carried }}
+        - name: bundles
+          configMap:
+            name: {{ .Release.Name }}-bundles
+        {{- end }}

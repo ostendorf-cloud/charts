@@ -1,0 +1,49 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# CRD bundles, applied by a Job rather than rendered as templates of this
+# chart.
+#
+# Why a Job and not templates: a Helm release is stored in one Secret capped at
+# 1MiB, and the upstream bundles come close to it on their own. Templates also
+# make Helm the owner of every CRD, so an uninstall or a release rename would
+# delete them, and deleting a CRD deletes every custom resource of that kind in
+# the cluster. The only guard against that was an annotation on each one. A Job
+# that applies them server side leaves nothing for Helm to delete.
+#
+# What this gives up: nothing prunes a CRD that disappears from a bundle. That
+# is the behaviour to want here. A CRD is removed by hand, deliberately, after
+# its custom resources are gone.
+#
+# One entry per bundle, and each entry carries exactly one of url or gzip:
+#
+#   url     the pinned upstream file. The Job downloads it and refuses to apply
+#           anything whose sha256 does not match, so what reaches the cluster is
+#           byte for byte what the plan asserted on.
+#   sha256  of that file, computed in the plan.
+#   gzip    the bundle itself, gzipped and base64 encoded, carried in a
+#           ConfigMap and applied from the mount. For CRDs that have to go in
+#           before the CNI runs, where a pod has no way out of the cluster.
+#           Gzipped it is a fraction of the raw YAML, so it fits where the raw
+#           bundle would not.
+#   crds    every CRD the bundle defines, by full name. The Job waits for each
+#           one to be Established and fails if one is missing, which is what
+#           makes a half applied bundle a failed release instead of a surprise
+#           three weeks later.
+bundles: []
+
+# kubectl, a shell, wget and sha256sum. Pinned by tag and digest.
+image: ""
+
+# Only for a bundle that goes in before the CNI: the pod then has no cluster
+# network, so it runs on the host's and talks to the API server directly instead
+# of through its Service address. host:port of the API server, and the
+# tolerations the Job needs to land on a node that is not Ready yet.
+hostNetwork: false
+apiServer: ""
+tolerations: []
+
+# How long the Job waits for the CRDs to become Established.
+establishedTimeout: 120
+
+chartChecksum: ""
