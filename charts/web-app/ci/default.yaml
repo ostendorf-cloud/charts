@@ -1,0 +1,6 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default.
+image: registry.example/app:1
+containerPort: 8080

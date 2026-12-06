@@ -87,6 +87,16 @@ components:
     files:
       - path: charts/grafana-config/Chart.yaml
         updater: helm
+  harbor-config:
+    path: charts/harbor-config
+    files:
+      - path: charts/harbor-config/Chart.yaml
+        updater: helm
+  home-assistant:
+    path: charts/home-assistant
+    files:
+      - path: charts/home-assistant/Chart.yaml
+        updater: helm
   install-crds:
     path: charts/install-crds
     files:
@@ -102,6 +112,11 @@ components:
     files:
       - path: charts/kubevirt/Chart.yaml
         updater: helm
+  librespeed:
+    path: charts/librespeed
+    files:
+      - path: charts/librespeed/Chart.yaml
+        updater: helm
   longhorn-backups:
     path: charts/longhorn-backups
     files:
@@ -111,6 +126,16 @@ components:
     path: charts/manifests
     files:
       - path: charts/manifests/Chart.yaml
+        updater: helm
+  mealie:
+    path: charts/mealie
+    files:
+      - path: charts/mealie/Chart.yaml
+        updater: helm
+  media-app:
+    path: charts/media-app
+    files:
+      - path: charts/media-app/Chart.yaml
         updater: helm
   nfs-volume:
     path: charts/nfs-volume
@@ -137,10 +162,20 @@ components:
     files:
       - path: charts/openbao-snapshots/Chart.yaml
         updater: helm
+  opencloud:
+    path: charts/opencloud
+    files:
+      - path: charts/opencloud/Chart.yaml
+        updater: helm
   otel-collectors:
     path: charts/otel-collectors
     files:
       - path: charts/otel-collectors/Chart.yaml
+        updater: helm
+  paperless:
+    path: charts/paperless
+    files:
+      - path: charts/paperless/Chart.yaml
         updater: helm
   postgres-cluster:
     path: charts/postgres-cluster
@@ -157,6 +192,11 @@ components:
     files:
       - path: charts/rustdesk/Chart.yaml
         updater: helm
+  truenas:
+    path: charts/truenas
+    files:
+      - path: charts/truenas/Chart.yaml
+        updater: helm
   unifi-os-server:
     path: charts/unifi-os-server
     files:
@@ -171,6 +211,11 @@ components:
     path: charts/vm-networks
     files:
       - path: charts/vm-networks/Chart.yaml
+        updater: helm
+  web-app:
+    path: charts/web-app
+    files:
+      - path: charts/web-app/Chart.yaml
         updater: helm
   zigbee-proxy:
     path: charts/zigbee-proxy

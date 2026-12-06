@@ -1,0 +1,25 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The Content Security Policy the proxy sends, as OpenCloud's own csp.yaml.
+
+Only rendered when a policy is given. Without one the compiled in default
+applies, which permits connect-src 'self' and two of upstream's own hosts, and
+therefore blocks the browser's token exchange with an external identity
+provider (ADR 73).
+*/ -}}
+{{- if .Values.csp }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ .Release.Name }}-csp
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+data:
+  csp.yaml: |
+    {{- .Values.csp | nindent 4 }}
+{{- end }}

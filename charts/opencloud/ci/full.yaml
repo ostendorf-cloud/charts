@@ -1,0 +1,35 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every optional part switched on.
+image: registry.example/opencloud:1
+port: 9201
+storage:
+  claim: opencloud-files
+  mountPath: /mnt/files
+state:
+  storageClass: fast
+  size: 20Gi
+  mountPath: /var/lib/oc
+uid: 2000
+gid: 2001
+env:
+  OC_URL: https://cloud.example
+  STORAGE_USERS_POSIX_ROOT: /mnt/files
+  PROXY_DEBUG_ADDR: 0.0.0.0:9205
+secretName: opencloud-secrets
+csp: |
+  directives:
+    connect-src:
+      - "'self'"
+      - https://login.example
+resources:
+  limits:
+    memory: 2Gi
+metrics:
+  enabled: true
+  port: 9206
+  collector:
+    namespace: observability
+    podLabels:
+      app.kubernetes.io/name: collector

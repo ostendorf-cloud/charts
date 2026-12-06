@@ -1,0 +1,15 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The uid and gid default to root, which the init container refuses.
+image: registry.example/paperless:1
+storage:
+  claim: paperless-documents
+  mediaPath: /mnt/paperless/media
+  consumePath: /mnt/paperless/consume
+data:
+  size: 10Gi
+uid: 1000
+gid: 1000
+secretName: paperless-secrets
+secretChecksum: abc123

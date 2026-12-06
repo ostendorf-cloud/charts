@@ -1,0 +1,9 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default.
+node: node-1
+network: multus/vlan1020
+macAddress: "02:00:00:00:00:02"
+hostDevices:
+  - pcie-device.example/hba

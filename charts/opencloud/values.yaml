@@ -1,0 +1,77 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# docker.io/opencloudeu/opencloud:<tag>@sha256:... Required. One image, one
+# process: opencloud server starts every service, NATS and the search index
+# included (ADR 73).
+image: ""
+
+# The posixfs storage root. claim is the nfs-volume release on the NAS dataset,
+# which nothing but OpenCloud may write; mountPath is where it lands in the pod
+# and what STORAGE_USERS_POSIX_ROOT points at. Both required: without the claim
+# OpenCloud would quietly keep the files in its state volume instead.
+storage:
+  claim: ""
+  mountPath: /mnt/opencloud
+
+# OpenCloud's own state: the IDM database with the accounts, NATS JetStream,
+# the search index and the thumbnails. The default Longhorn class, so the
+# nightly backup covers it (ADR 40). The accounts live here while their files
+# live on the NAS, which is why a restore has to bring back both.
+state:
+  storageClass: longhorn
+  size: 10Gi
+  mountPath: /var/lib/opencloud
+
+# The uid and gid the process runs as. posixfs requires every file under the
+# storage root to belong to this user, so it has to match the owner of the
+# dataset on the NAS (truenas/opencloud.tf). gid is also the pod's fsGroup,
+# without which the process cannot write to a fresh Longhorn volume; in-tree
+# NFS volumes ignore fsGroup, so the NAS export keeps the ownership the dataset
+# gives it.
+uid: 1000
+gid: 1000
+
+# Plain configuration as environment variables, built in helm/opencloud.tf.
+# Required: OpenCloud generates its own secrets and a throwaway configuration
+# when it is started without any.
+env: {}
+
+# The Secret with every generated secret, built by the app's openbao-secret
+# release from OpenBao (ADR 42) and loaded with envFrom, so a value added there
+# needs no change here. Required.
+secretName: ""
+
+# The HTTP port of the proxy service, the only one the Service carries. The per
+# service debug listeners stay on loopback, so the probes are TCP.
+port: 9200
+
+# The Content Security Policy the proxy sends, as the contents of OpenCloud's
+# csp.yaml. Empty leaves the compiled in default, which permits connect-src
+# 'self' and so blocks the browser's token exchange with an external identity
+# provider. Built in helm/opencloud.tf, where the provider's origin comes from
+# the Keycloak variable rather than being typed out.
+csp: ""
+
+resources: {}
+
+# The proxy's debug server, which in single process mode carries every service's
+# metrics, because the Prometheus registry is a singleton (ADR 60, ADR 73). Off
+# renders no port, no ServiceMonitor and no policy at all.
+#
+# Turning it on puts this pod into ingress default deny, because that same port
+# serves /config without authentication and only the collector may reach it.
+# The policy then has to name every other peer, which templates/metrics.yaml
+# does: the Gateways' Envoy, the node's probes and this namespace. If the
+# application stops answering after an apply, this is the value to put back.
+#
+# PROXY_DEBUG_ADDR has to bind it on all addresses as well; the release sets
+# that from here.
+metrics:
+  enabled: false
+  port: 9205
+  collector:
+    namespace: monitoring
+    podLabels:
+      app.kubernetes.io/component: opentelemetry-collector
+      app.kubernetes.io/instance: monitoring.metrics

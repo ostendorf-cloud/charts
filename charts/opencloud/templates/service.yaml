@@ -1,0 +1,36 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The Service both Gateways route to, in the release's own namespace: a listener
+only accepts routes from the namespace of its backend (docs/guides/adding-an-app.md).
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: {{ .Values.port }}
+      targetPort: http
+      protocol: TCP
+{{- if .Values.metrics.enabled }}
+    # The proxy's debug server, which in single process mode carries every
+    # service's metrics (ADR 73). Reachable only by the collector, which the
+    # CiliumNetworkPolicy of this release enforces, because the same port also
+    # serves /config without authentication.
+    - name: debug
+      port: {{ .Values.metrics.port }}
+      targetPort: debug
+      protocol: TCP
+{{- end }}

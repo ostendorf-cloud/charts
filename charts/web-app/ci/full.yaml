@@ -1,0 +1,60 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every optional part switched on.
+image: registry.example/app:1
+containerPort: 8080
+servicePort: 8080
+replicas: 2
+strategy: Recreate
+probePath: /healthz
+readinessProbePath: /ready
+startupProbe:
+  failureThreshold: 30
+  periodSeconds: 5
+args:
+  - --api-disable-web-hook=true
+metrics:
+  enabled: true
+  path: /prometheus/metrics
+  interval: 15s
+env:
+  - name: TZ
+    value: Europe/Berlin
+  - name: WORKERS
+    value: "4"
+secretEnv:
+  store: openbao
+  variables:
+    - name: REDIS_PASSWORD
+      key: app/redis
+      property: password
+    - name: API_TOKEN
+      store: openbao-other
+      key: app/api
+      property: token
+  templates:
+    REDIS_URL: "redis://:{{ .REDIS_PASSWORD }}@app-dragonfly:6379/0"
+imagePullSecret:
+  store: openbao
+  key: harbor/pull
+podAnnotations:
+  vault.hashicorp.com/agent-inject: "true"
+serviceAccount:
+  create: true
+  name: app
+emptyDirs:
+  - name: cache
+    mountPath: /var/cache/nginx
+    sizeLimit: 64Mi
+secretVolumes:
+  - name: conf
+    secretName: app-conf
+    mountPath: /etc/app
+realIp:
+  trustedCidrs:
+    - 10.0.0.0/8
+    - 192.0.2.0/24
+resources:
+  limits:
+    memory: 128Mi

@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: home-assistant
+description: >-
+  Home Assistant OS as a KubeVirt VM: its disk, imported from the HAOS image by
+  CDI, and the VirtualMachine with a bridge into a VM VLAN and USB devices
+  passed through from the node.
+type: application
+version: 0.1.0

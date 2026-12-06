@@ -1,0 +1,137 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Image reference with tag and digest: <registry>/<repository>:<tag>@sha256:...
+# Required. Passed in from var.versions.
+image: ""
+
+# Port the application listens on inside the container. Required. The Service
+# answers on servicePort and forwards here.
+containerPort: 0
+servicePort: 80
+
+# Stateless, so more than one is fine; the release passes local.pair_replicas.
+# Pods spread over nodes where they can, and with two or more a
+# PodDisruptionBudget keeps one up while a node drains.
+replicas: 1
+
+# RollingUpdate, or Recreate for an app that must never run twice, for example
+# one that migrates its database and starts its workers in every pod (ADR 61).
+strategy: RollingUpdate
+
+# Path the liveness probe, and the readiness probe unless readinessProbePath is
+# set, requests, answered with a 2xx without anything behind the application
+# having to work.
+probePath: /
+
+# A separate readiness path for an app whose own dependency check would take
+# every pod's traffic away at once if it were also the liveness probe, for
+# example a backing store's password not being ready yet (ADR 62).
+readinessProbePath: ""
+
+# A startup probe on probePath for apps that take long to start, such as a
+# JVM: the other probes wait until it passed, for at most
+# failureThreshold * periodSeconds. 0 renders none.
+startupProbe:
+  failureThreshold: 0
+  periodSeconds: 10
+
+# Arguments for the image's own entrypoint, for a service whose behaviour is
+# flags rather than environment variables: Gotenberg's converter, which is
+# started with its JavaScript and its file access turned off (ADR 78). Empty
+# leaves the image's own command alone.
+args: []
+
+# A ServiceMonitor for an image that serves its metrics on the same port as the
+# application (ADR 60). path is where they are, for example
+# /prometheus/metrics for Gotenberg. Off renders nothing, which is right for
+# every image that has no metrics at all.
+metrics:
+  enabled: false
+  path: /metrics
+  interval: 30s
+
+# Plain environment variables, as a list of {name, value}. Nothing secret:
+# secrets come from OpenBao through the injector (podAnnotations).
+env: []
+
+# Environment variables from OpenBao, for an image that only reads its secrets
+# from the environment (ADR 42): an ExternalSecret renders the Secret
+# <release>-env, the container loads it with envFrom. store is a
+# ClusterSecretStore; each variable names the env var, the path in the store's
+# mount and the property, and a store of its own when it lives in another
+# mount. Empty variables render nothing.
+#
+# secretEnv:
+#   store: openbao-telegram
+#   variables:
+#     - name: TELEGRAM_BOT_TOKEN
+#       key: betterplace_donation_bot
+#       property: token
+#
+# templates are further variables composed from those, for an app that wants a
+# password inside a URL: External Secrets renders each value as a Go template
+# over the fetched variables, with the helpers of its template engine. The
+# fetched variables stay in the Secret next to them.
+#
+#   templates:
+#     REDIS_URL: "redis://:{{ .REDIS_PASSWORD }}@app-dragonfly:6379/0"
+#
+# The generated passwords are letters and digits only, so nothing needs
+# escaping inside a URL.
+secretEnv:
+  store: ""
+  refreshInterval: 1h
+  variables: []
+  templates: {}
+
+# The image pull Secret <release>-pull, for an image from Harbor's private
+# images project (ADR 55): an ExternalSecret copies the dockerconfigjson of the
+# application's pull robot from the store, at key. Empty store renders none and
+# the pod pulls anonymously.
+imagePullSecret:
+  store: ""
+  key: ""
+  refreshInterval: 1h
+
+# Annotations on the pod, for example the OpenBao agent injector's.
+podAnnotations: {}
+
+# create makes a ServiceAccount named name and mounts its token, which the agent
+# injector logs in with. Without it the pod runs as the namespace's default
+# account and gets no token.
+serviceAccount:
+  create: false
+  name: ""
+
+# Writable directories as emptyDirs: nginx caches and temp paths. Each entry is
+# {name, mountPath, sizeLimit}; sizeLimit is required, so a cache cannot fill
+# the node's disk.
+emptyDirs: []
+
+# Secrets mounted read only as a directory, for an app that reads a config
+# file with a password in it (PrivateBin's conf.php, ADR 61). Each entry is
+# {name, secretName, mountPath}; the Secret comes from another release, for
+# example openbao-secret. Not a subPath, so the kubelet refreshes the files
+# when the Secret changes.
+secretVolumes: []
+
+# nginx's realip module, for images that run nginx behind the Gateway. Envoy
+# connects from an address in the pod subnets and puts the client into
+# X-Forwarded-For; with these ranges trusted, $remote_addr in the log and
+# everywhere else is the client. Rendered into a ConfigMap and mounted as
+# /etc/nginx/conf.d/real-ip.conf, which the stock nginx.conf includes in its
+# http block. Empty turns it off.
+realIp:
+  trustedCidrs: []
+
+# Pod and container security contexts, as the image allows. Most docker host
+# images start nginx as root on port 80, which baseline admits and restricted
+# does not.
+podSecurityContext:
+  seccompProfile:
+    type: RuntimeDefault
+containerSecurityContext:
+  allowPrivilegeEscalation: false
+
+resources: {}

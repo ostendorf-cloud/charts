@@ -1,0 +1,30 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Starts or stops the VM. Off by default: the VM carries a MAC that another
+# machine may still hold, see ADR 19.
+running: false
+
+# HAOS release the disk is imported from. Only the first import reads it.
+haosVersion: ""
+
+# Node the USB devices are plugged into. The VM only runs there.
+node: ""
+
+# Multus network attachment and the MAC the DHCP lease is bound to.
+#
+# network: multus/vlan1021
+# macAddress: "BC:24:11:6F:00:58"
+network: ""
+macAddress: ""
+
+cpuCores: 2
+memory: 4Gi
+diskSize: 32Gi
+
+# Resource names of the USB devices passed through, as the kubevirt chart
+# exposes them: <prefix>/<name>.
+#
+# usbDevices:
+#   - usb-device.ostendorf.systems/skyconnect
+usbDevices: []

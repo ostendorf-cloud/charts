@@ -1,0 +1,15 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The VM started, with USB devices and its own size.
+running: true
+haosVersion: "17.3"
+node: node-1
+network: multus/vlan1021
+macAddress: "02:00:00:00:00:01"
+cpuCores: 4
+memory: 8Gi
+diskSize: 64Gi
+usbDevices:
+  - usb-device.example/skyconnect
+  - usb-device.example/zwave

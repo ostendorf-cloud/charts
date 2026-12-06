@@ -1,0 +1,158 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One process with every service in it, one replica, Recreate: posixfs owns its
+tree and tolerates no second writer, and the state volume is ReadWriteOnce
+(ADR 73).
+
+The probes are TCP on the proxy port. Every service keeps its own debug
+listener with /healthz and /readyz on loopback, so in this mode there is no one
+HTTP endpoint that answers for the whole process.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opencloud
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: opencloud
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if .Values.csp }}
+      annotations:
+        # The policy is read once at start, so a changed one has to roll the
+        # pod rather than sit in a ConfigMap nothing rereads.
+        checksum/csp: {{ .Values.csp | sha256sum }}
+      {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: {{ .Values.uid }}
+        runAsGroup: {{ .Values.gid }}
+        {{- /* The state volume is a fresh Longhorn volume whose root belongs to
+        root, so without this the process cannot create a single directory in
+        it and NATS fails with "could not create storage directory". fsGroup is
+        not applied to in-tree NFS volumes, so it does not reach the NAS
+        export, whose ownership comes from the dataset instead (ADR 73), and
+        OnRootMismatch keeps the kubelet from walking either volume again once
+        the root matches. */}}
+        fsGroup: {{ .Values.gid }}
+        fsGroupChangePolicy: OnRootMismatch
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: storage
+          persistentVolumeClaim:
+            claimName: {{ required "storage.claim is required, the nfs-volume release on the NAS dataset" .Values.storage.claim }}
+        - name: state
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-state
+        # Every setting arrives as an environment variable, so nothing of value
+        # is written here; the directory exists because the binary expects it.
+        - name: config
+          emptyDir: {}
+        {{- if .Values.csp }}
+        # Its own directory rather than inside /etc/opencloud, which is the
+        # emptyDir above: a ConfigMap cannot be mounted into it.
+        - name: csp
+          configMap:
+            name: {{ .Release.Name }}-csp
+        {{- end }}
+      containers:
+        - name: opencloud
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command: ["opencloud", "server"]
+          {{- /* An empty map would start OpenCloud with a configuration it
+          generates itself: throwaway secrets, and the files in the state volume
+          instead of on the NAS. That is worse than not rendering. */}}
+          {{- if empty .Values.env }}
+          {{- fail "env is required: without it OpenCloud generates its own configuration and keeps the files off the NAS" }}
+          {{- end }}
+          env:
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | quote }}
+            {{- end }}
+            {{- if .Values.csp }}
+            - name: PROXY_CSP_CONFIG_FILE_LOCATION
+              value: /etc/opencloud-csp/csp.yaml
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "secretName is required" .Values.secretName | quote }}
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+{{- if .Values.metrics.enabled }}
+            # The proxy's debug server. PROXY_DEBUG_ADDR in the environment has
+            # to bind it on all addresses, since its default is loopback, and
+            # the release sets that (ADR 73).
+            - name: debug
+              containerPort: {{ .Values.metrics.port }}
+              protocol: TCP
+{{- end }}
+          volumeMounts:
+            - name: storage
+              mountPath: {{ required "storage.mountPath is required" .Values.storage.mountPath }}
+            - name: state
+              mountPath: {{ required "state.mountPath is required" .Values.state.mountPath }}
+            - name: config
+              mountPath: /etc/opencloud
+            {{- if .Values.csp }}
+            - name: csp
+              mountPath: /etc/opencloud-csp
+              readOnly: true
+            {{- end }}
+          {{- /* /health on the proxy port, which is what upstream's own single
+          binary chart probes. The per service /healthz and /readyz endpoints
+          sit on debug listeners that stay on loopback in this mode, and
+          upstream warns that a green health check says nothing about the event
+          bus, so the logs are what prove the pod works.
+
+          The first start creates the IDM database and the storage root's own
+          entries, and it waits for the Secret from OpenBao before it listens
+          at all. */}}
+          startupProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http
+            periodSeconds: 30
+          # Everything the restricted pod security level asks of a container,
+          # which is the level the namespace enforces.
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

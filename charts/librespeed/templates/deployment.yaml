@@ -1,0 +1,68 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One replica: the test measures the path to a single pod, and with telemetry
+off the pod holds no state.
+
+The image's entrypoint copies the pages into Apache's web root and edits its
+config at every start, as root, so the root filesystem stays writable (ADR 70).
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: librespeed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: librespeed
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: librespeed
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      containers:
+        - name: librespeed
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: MODE
+              value: standalone
+            # No result history, so no database and no stats page.
+            - name: TELEMETRY
+              value: "false"
+            - name: USE_NEW_DESIGN
+              value: "true"
+            - name: WEBPORT
+              value: {{ .Values.containerPort | int | quote }}
+            # No ipinfo.io API key: the ISP line comes from the offline
+            # database in the image, nothing is asked of ipinfo.io.
+          ports:
+            - name: http
+              containerPort: {{ .Values.containerPort | int }}
+              protocol: TCP
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

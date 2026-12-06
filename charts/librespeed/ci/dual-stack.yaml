@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Both addresses, a port of its own and resources.
+image: registry.example/librespeed:1
+loadBalancerIP: 192.0.2.30
+loadBalancerIPv6: "2001:db8::30"
+containerPort: 8081
+resources:
+  requests:
+    memory: 64Mi

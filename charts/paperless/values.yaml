@@ -1,0 +1,68 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Paperless NGX (ADR 78). One Deployment, one Service, one claim of its own:
+# the documents come from the NAS through the claim of an nfs-volume release,
+# the search index and the classifier live on Longhorn, and everything secret
+# arrives in one Secret that External Secrets builds from OpenBao.
+#
+# Tika and Gotenberg are releases of their own, not part of this chart: they
+# are stateless converters with charts that already exist.
+
+# Image reference with tag and digest. Required, passed in from var.versions.
+image: ""
+
+# The port Paperless listens on inside the container, and the Service's. 8000
+# is its own default and the one PAPERLESS_PORT would change.
+port: 8000
+
+# The documents. claim is the NAS claim of the nfs-volume release, mounted at
+# mountPath; mediaPath and consumePath are directories inside it, so one export
+# carries both and a later SMB share on the consume directory alone stays
+# possible (ADR 78). Both are created by an init container running as the
+# dataset's owner, rather than as root, which an NFS server may squash.
+#
+# The release passes the same two paths to PAPERLESS_MEDIA_ROOT and
+# PAPERLESS_CONSUMPTION_DIR in env, so the values cannot drift apart.
+storage:
+  claim: ""
+  mountPath: /mnt/paperless
+  mediaPath: ""
+  consumePath: ""
+
+# The search index, the classification model and Paperless' own scratch space.
+# A claim of this release, kept on removal: it is rebuilt from the documents
+# with `document_index reindex`, but losing it silently with a release is still
+# not something to allow.
+data:
+  storageClass: longhorn
+  size: ""
+  mountPath: /usr/src/paperless/data
+
+# The user the files on the NAS belong to. The image starts as root, fixes
+# ownership and drops to its own paperless user, which USERMAP_UID and
+# USERMAP_GID map to these numbers, so what it writes on the export belongs to
+# the dataset's owner. NFS ignores fsGroup, which is why this is the mechanism
+# (pitfalls).
+uid: 0
+gid: 0
+
+# Plain configuration, as a map of environment variable to value. Everything
+# secret comes from secretName instead.
+env: {}
+
+# The Secret an openbao-secret release builds: the secret key, the database and
+# broker credentials and the OIDC provider configuration, loaded with envFrom.
+secretName: ""
+
+# A checksum of what that Secret is composed of, from the release. envFrom is
+# read once at container start and a Secret another release renders cannot roll
+# this Deployment, so without this a corrected OIDC configuration sits in the
+# Secret while the pod keeps the old one.
+secretChecksum: ""
+
+resources: {}
+
+# Set by the release to the checksum of every file of this chart, so a template
+# only change is an upgrade (ADR 16).
+chartChecksum: ""

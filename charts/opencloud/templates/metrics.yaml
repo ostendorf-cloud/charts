@@ -1,0 +1,112 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+OpenCloud's metrics for the collector's Target Allocator (ADR 48, ADR 60), and
+the policy that makes exposing them defensible.
+
+In single process mode the proxy's debug server carries every service's series,
+because the Prometheus registry is a singleton, so one endpoint is the whole
+application. That same port also serves /config, /healthz and /readyz, and the
+token setting upstream offers guards /metrics alone, so /config would otherwise
+be readable by every pod in the cluster.
+
+Hence a policy with ingress default deny on this pod, which means every
+legitimate peer has to be named here:
+
+  - the Gateways' Envoy, which Cilium gives the reserved identity ingress,
+    reaching the application port,
+  - the node, reserved identity host, which is where the kubelet's probes come
+    from; without it the probes fail and the pod restarts forever,
+  - this namespace, which is Collabora calling OpenCloud's WOPI endpoint back
+    (ADR 74),
+  - the collector's pods, and only on the debug port, and only GET /metrics,
+    which is what keeps /config unreachable.
+
+Egress is untouched: a policy only moves the direction it declares into default
+deny, and this one declares ingress.
+*/ -}}
+{{- if .Values.metrics.enabled }}
+{{- $collector := .Values.metrics.collector }}
+{{- if not $collector.podLabels }}
+{{- fail "metrics.collector.podLabels is required, or every pod of its namespace reaches the debug port" }}
+{{- end }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ .Release.Name }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  endpointSelector:
+    matchLabels:
+      app.kubernetes.io/name: opencloud
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  enableDefaultDeny:
+    ingress: true
+    egress: false
+  ingress:
+    # The Gateways reaching the application, which is every request a person
+    # makes, and the blackbox probe of its route.
+    - fromEntities:
+        - ingress
+      toPorts:
+        - ports:
+            - port: {{ .Values.port | quote }}
+              protocol: TCP
+    # The kubelet's probes come from the node itself.
+    - fromEntities:
+        - host
+      toPorts:
+        - ports:
+            - port: {{ .Values.port | quote }}
+              protocol: TCP
+    # Collabora's WOPI callbacks, from the same namespace (ADR 74).
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: {{ .Release.Namespace }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.port | quote }}
+              protocol: TCP
+    # The collector, on the debug port, reading nothing but the metrics.
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: {{ required "metrics.collector.namespace is required" $collector.namespace | quote }}
+            {{- range $key, $value := $collector.podLabels }}
+            {{ $key }}: {{ $value | quote }}
+            {{- end }}
+      toPorts:
+        - ports:
+            - port: {{ .Values.metrics.port | quote }}
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: /metrics
+---
+# job becomes the Service name, opencloud, which the dashboard filters on.
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: opencloud
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: debug
+      path: /metrics
+      interval: 30s
+{{- end }}

@@ -1,0 +1,21 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Image reference, tag and digest: ghcr.io/librespeed/speedtest:<tag>@sha256:...
+# Required. Passed in from var.versions.
+image: ""
+
+# Fixed LoadBalancer addresses, requested from Cilium LB IPAM. The IPv4 one is
+# required: the router's DNS record for the ostendorf.systems name points at it.
+# Setting the IPv6 one makes the Service dual stack.
+loadBalancerIP: ""
+loadBalancerIPv6: ""
+
+# Port Apache listens on inside the container, the image's WEBPORT. The
+# LoadBalancer serves it on 80, so the test runs without TLS and without Envoy in
+# the measured path. The Gateway route uses the same Service.
+containerPort: 8080
+
+# Unset like the other apps: to be measured on this hardware first. A test
+# pushes as much data as the link allows, so a CPU limit would cap the result.
+resources: {}

@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The registry's key for its SeaweedFS bucket, written by the seaweedfs module.
+# secretName is what the harbor release names in
+# persistence.imageChartStorage.s3.existingSecret. store is a ClusterSecretStore
+# on the SeaweedFS key mount, key the path inside it. All required.
+s3:
+  secretName: ""
+  store: ""
+  key: ""
+  refreshInterval: 1h

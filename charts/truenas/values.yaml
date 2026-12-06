@@ -1,0 +1,33 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Starts or stops the VM. Off by default: the VM carries a MAC that another
+# machine may still hold, see ADR 30.
+running: false
+
+# Node the passed through controllers are in. The VM only runs there.
+node: ""
+
+# Multus network attachment and the MAC the DHCP lease is bound to.
+#
+# network: multus/vlan1020
+# macAddress: "BC:24:11:6C:98:88"
+network: ""
+macAddress: ""
+
+cpuCores: 4
+# Pinned in full while the VM runs, VFIO locks all guest memory.
+memory: 8Gi
+bootDiskSize: 32Gi
+
+# Resource names of the PCI devices passed through, as the kubevirt chart
+# exposes them: <prefix>/<name>, once per device.
+#
+# hostDevices:
+#   - pcie-device.ostendorf.systems/hba
+#   - pcie-device.ostendorf.systems/hba
+hostDevices: []
+
+# TrueNAS ISO attached as a CD-ROM behind the boot disk. Empty attaches none.
+installerIsoUrl: ""
+installerIsoSize: 4Gi

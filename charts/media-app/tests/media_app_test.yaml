@@ -1,0 +1,492 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: media-app
+templates:
+  - config-claim.yaml
+  - deployment.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: sonarr
+  namespace: media
+tests:
+  - it: renders one Recreate replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: sonarr
+            app.kubernetes.io/instance: sonarr
+      - equal:
+          path: metadata.labels["app.kubernetes.io/part-of"]
+          value: media
+
+  - it: runs one application container without a VPN sidecar
+    template: deployment.yaml
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 1
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: app
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/sonarr:1
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8989
+      - notExists:
+          path: spec.template.spec.dnsPolicy
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/vpn"]
+
+  - it: maps the image user through PUID and PGID by default
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: TZ
+              value: Europe/Berlin
+            - name: PUID
+              value: "568"
+            - name: PGID
+              value: "568"
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            fsGroup: 568
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: runs as the user and group when the image does not map them
+    template: deployment.yaml
+    set:
+      usermap: false
+      uid: 1000
+      gid: 1001
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsUser: 1000
+            runAsGroup: 1001
+            fsGroup: 1001
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: TZ
+              value: Europe/Berlin
+
+  - it: sets neither a user nor PUID for an image with its own user
+    template: deployment.yaml
+    set:
+      imageUser: true
+    asserts:
+      - notExists:
+          path: spec.template.spec.securityContext.runAsUser
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: TZ
+              value: Europe/Berlin
+
+  - it: appends the plain environment as strings
+    template: deployment.yaml
+    set:
+      env:
+        WEBUI_PORT: 8080
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[3]
+          value:
+            name: WEBUI_PORT
+            value: "8080"
+
+  - it: loads no secret by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].envFrom
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+      - exists:
+          path: spec.template.metadata.annotations["checksum/env"]
+
+  - it: loads the secret and rolls the pod on a changed checksum
+    template: deployment.yaml
+    set:
+      secretName: sonarr-secrets
+      secretChecksum: abc123
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: sonarr-secrets
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: abc123
+
+  - it: mounts the configuration volume and a scratch directory
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: config
+              persistentVolumeClaim:
+                claimName: sonarr-config
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: config
+              mountPath: /config
+            - name: tmp
+              mountPath: /tmp
+
+  - it: mounts the media library when a claim is named
+    template: deployment.yaml
+    set:
+      media.claim: media-library
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[1]
+          value:
+            name: media
+            persistentVolumeClaim:
+              claimName: media-library
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[1]
+          value:
+            name: media
+            mountPath: /media
+
+  - it: probes with a TCP connect by default
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.tcpSocket.port
+          value: http
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: probes the path over HTTP when one is set
+    template: deployment.yaml
+    set:
+      probePath: /ping
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /ping
+            port: http
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe.tcpSocket
+
+  - it: sets no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes the resources
+    template: deployment.yaml
+    set:
+      resources:
+        limits:
+          memory: 1Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 1Gi
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a secret checksum for a secret
+    template: deployment.yaml
+    set:
+      secretName: sonarr-secrets
+    asserts:
+      - failedTemplate:
+          errorMessage: secretChecksum is required with secretName
+
+  - it: fails without a group
+    template: deployment.yaml
+    set:
+      gid: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gid is required
+
+  - it: fails without a user when the image does not map it
+    template: deployment.yaml
+    set:
+      usermap: false
+      uid: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: uid is required
+
+  - it: keeps the configuration volume claim on removal
+    template: config-claim.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: sonarr-config
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec.storageClassName
+          value: longhorn
+      - equal:
+          path: spec.resources.requests.storage
+          value: 1Gi
+
+  - it: fails without a storage class
+    template: config-claim.yaml
+    set:
+      config.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: config.storageClass is required
+
+  - it: fails without a storage size
+    template: config-claim.yaml
+    set:
+      config.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: config.size is required
+
+  - it: renders a ClusterIP Service on the application port
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: sonarr
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8989
+              targetPort: http
+              protocol: TCP
+
+---
+suite: media-app with the VPN sidecar
+templates:
+  - deployment.yaml
+values:
+  - ../ci/vpn.yaml
+release:
+  name: qbittorrent
+  namespace: media
+tests:
+  - it: puts the VPN sidecar first and rolls the pod on its checksum
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers
+          count: 2
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: vpn
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/gluetun:1
+      - equal:
+          path: spec.template.spec.containers[1].name
+          value: app
+      - equal:
+          path: spec.template.metadata.annotations["checksum/vpn"]
+          value: def456
+
+  - it: configures the tunnel and the kill switch
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: VPN_SERVICE_PROVIDER
+              value: nordvpn
+            - name: VPN_TYPE
+              value: wireguard
+            - name: TZ
+              value: UTC
+            - name: SERVER_COUNTRIES
+              value: Germany
+            - name: WIREGUARD_MTU
+              value: "1420"
+            - name: FIREWALL_OUTBOUND_SUBNETS
+              value: 10.0.0.0/8,192.0.2.0/24
+            - name: FIREWALL_INPUT_PORTS
+              value: "8080"
+            - name: PUID
+              value: "0"
+            - name: PGID
+              value: "0"
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: qbittorrent-vpn
+
+  - it: runs the sidecar as root with only the capabilities it needs
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities:
+              add:
+                - NET_ADMIN
+                - MKNOD
+                - NET_BIND_SERVICE
+                - NET_RAW
+              drop:
+                - ALL
+            allowPrivilegeEscalation: false
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 128Mi
+
+  - it: gives the pod the IPv4 cluster DNS alone
+    asserts:
+      - equal:
+          path: spec.template.spec.dnsPolicy
+          value: None
+      - equal:
+          path: spec.template.spec.dnsConfig
+          value:
+            nameservers:
+              - 10.96.0.10
+            searches:
+              - media.svc.cluster.local
+              - svc.cluster.local
+              - cluster.local
+            options:
+              - name: ndots
+                value: "5"
+
+  - it: mounts a scratch directory for the sidecar and the media library
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: config
+              persistentVolumeClaim:
+                claimName: qbittorrent-config
+            - name: media
+              persistentVolumeClaim:
+                claimName: media-library
+            - name: tmp
+              emptyDir:
+                sizeLimit: 1Gi
+            - name: vpn-tmp
+              emptyDir:
+                sizeLimit: 64Mi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: vpn-tmp
+              mountPath: /tmp
+
+  - it: probes the path over HTTP and runs the application as the pod user
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[1].livenessProbe.httpGet.path
+          value: /api/health
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 1000
+      - equal:
+          path: spec.template.spec.containers[1].env
+          value:
+            - name: TZ
+              value: UTC
+            - name: WEBUI_PORT
+              value: "8080"
+
+  - it: fails without a VPN image
+    set:
+      vpn.image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: vpn.image is required when the VPN is enabled
+
+  - it: fails without a VPN secret checksum
+    set:
+      vpn.secretChecksum: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: vpn.secretChecksum is required when the VPN is enabled
+
+  - it: fails without a DNS server
+    set:
+      vpn.dnsServer: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: vpn.dnsServer is required when the VPN is enabled
+
+  - it: fails without a cluster domain
+    set:
+      clusterDomain: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: clusterDomain is required
+
+  - it: fails without a VPN secret
+    set:
+      vpn.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: vpn.secretName is required when the VPN is enabled
+
+  - it: fails without outbound subnets
+    set:
+      vpn.outboundSubnets: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: "vpn.outboundSubnets is required: without them the pod loses cluster DNS and its probes"
+
+  - it: fails without an MTU
+    set:
+      vpn.mtu: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: vpn.mtu is required when the VPN is enabled

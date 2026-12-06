@@ -1,0 +1,28 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The search index, the classification model and Paperless' own scratch space.
+Kept on release removal: it is rebuildable with `document_index reindex`, but
+losing it as a side effect of a removed release is not something to allow.
+Replicated Longhorn rather than longhorn-local, so a node change does not cost
+a reindex of the whole archive, and it is in the nightly backup (ADR 40).
+*/ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: paperless
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ required "data.storageClass is required" .Values.data.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required "data.size is required" .Values.data.size | quote }}

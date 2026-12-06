@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: harbor-config
+description: >-
+  What Harbor's upstream chart only names: the Secret with the registry's
+  SeaweedFS key, from OpenBao through External Secrets (ADR 55).
+type: application
+version: 0.1.0

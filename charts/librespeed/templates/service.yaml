@@ -1,0 +1,52 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One LoadBalancer Service on fixed addresses, plain HTTP on 80. The shared
+Gateway routes speedtest.ostendorf.cloud to the same Service, so both paths hit
+the same pod and can be compared.
+
+externalTrafficPolicy Cluster: the client's source address does not matter,
+and every node can take the traffic, so the address is reachable no matter
+which node runs the pod.
+
+Dual stack when loadBalancerIPv6 is set. The router answers the hostname with a
+static A and AAAA record; with only an A record it forwards AAAA queries
+upstream, where the public wildcard answers.
+*/ -}}
+{{- $ips := list (required "loadBalancerIP is required, the router DNS record points at it" .Values.loadBalancerIP) }}
+{{- with .Values.loadBalancerIPv6 }}
+{{- $ips = append $ips . }}
+{{- end }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: librespeed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    lbipam.cilium.io/ips: {{ join "," $ips | quote }}
+spec:
+  type: LoadBalancer
+  {{- if .Values.loadBalancerIPv6 }}
+  ipFamilyPolicy: RequireDualStack
+  ipFamilies:
+    - IPv4
+    - IPv6
+  {{- else }}
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - IPv4
+  {{- end }}
+  externalTrafficPolicy: Cluster
+  selector:
+    app.kubernetes.io/name: librespeed
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  ports:
+    - name: http
+      port: 80
+      targetPort: http
+      protocol: TCP
