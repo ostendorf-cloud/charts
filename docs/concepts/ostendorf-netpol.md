@@ -58,7 +58,7 @@ Status: draft for review, issue 2.
 - `policy` takes an optional `ingress` list. Passing it, even empty, adds `Ingress` to `policyTypes`.
   An empty list denies all ingress.
 - Without the parameter the policy limits egress only, as `burnlink` does. A non empty `extraIngress` also adds `Ingress`.
-- `gitcd-site` builds its two rules, http from the ingress controller and metrics from the scraper, with `ingressRule`.
+- `gitcd-site` builds its two rules, http from the ingress controller and admin from the scraper, with `ingressRule`.
 - Reason: `extraIngress` is a value for operators. The ingress rules of a chart need a place that the chart
   controls and tests.
 - The adoption moves `gitcd-site` from label maps to raw peer lists. That is a values change of that chart.
