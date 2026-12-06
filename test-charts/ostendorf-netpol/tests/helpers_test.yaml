@@ -146,7 +146,7 @@ tests:
             ostendorf-netpol.ingressRule needs a port: a rule without one would open every port.
 
   # ostendorf-netpol.scraperRule
-  - it: scraperRule admits TCP 8081 from the peers it is given
+  - it: scraperRule admits TCP 9090 from the peers it is given
     set:
       probe:
         scrapers:
@@ -164,14 +164,14 @@ tests:
                       app: collector
               ports:
                 - protocol: TCP
-                  port: 8081
+                  port: 9090
       - equal:
           path: spec.policyTypes
           value:
             - Egress
             - Ingress
 
-  - it: scraperRule takes another admin port
+  - it: scraperRule takes another metrics port
     set:
       probe:
         scrapers:
@@ -206,7 +206,7 @@ tests:
           value: 8080
       - equal:
           path: spec.ingress[1].ports[0].port
-          value: 8081
+          value: 9090
 
   - it: scraperRule fails on an empty peer list
     set:
@@ -217,18 +217,18 @@ tests:
       - failedTemplate:
           errorMessage: >-
             networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
-            admin port from every source.
+            metrics port from every source.
 
   - it: scraperRule fails without a peer list
     set:
       probe:
         scrapers:
-          - port: 8081
+          - port: 9090
     asserts:
       - failedTemplate:
           errorMessage: >-
             networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
-            admin port from every source.
+            metrics port from every source.
 
   # ostendorf-netpol.dnsRule, through the policy
   - it: dnsRule opens UDP and TCP 53 to the destination of networkPolicy.dns.to

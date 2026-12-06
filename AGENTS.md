@@ -52,9 +52,11 @@ task check
   `networkPolicy.<target>.to` (raw peers, empty opens the port only), `networkPolicy.extraIngress` and `extraEgress`.
 - A render fails only where an empty `to` would reopen a port that another switch blocks, through `guardPortOnly`.
 - Egress is always a policy type. `Ingress` joins when the chart passes an `ingress` list or `extraIngress` has rules.
-- `scraperRule` admits the admin port (8081) from `networkPolicy.scraper.from`, default the namespace `monitoring`.
+- `scraperRule` admits the metrics port (9090) from `networkPolicy.scraper.from`, default the namespace `monitoring`.
   An empty list fails the render. The ServiceMonitor is a values contract in `metrics.values.yaml` plus a reference
   template in the test chart, never a helper, because a helper renders no CRD.
+- There is no admin port. Metrics have their own ClusterIP Service `<fullname>-metrics` with only the port `metrics`,
+  labelled with the selector labels plus `app.kubernetes.io/component: metrics`. The main Service never carries that label.
 - A chart keeps its own target list and port derivation. The README of the chart shows how to adopt it.
 - The concept and its decisions are in `docs/concepts/ostendorf-netpol.md`.
 

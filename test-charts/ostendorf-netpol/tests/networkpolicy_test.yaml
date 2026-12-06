@@ -282,7 +282,7 @@ tests:
           value:
             - Egress
 
-  - it: admits the admin port from the monitoring namespace by default
+  - it: admits the metrics port from the monitoring namespace by default
     set:
       scraper:
         enabled: true
@@ -301,7 +301,7 @@ tests:
                       kubernetes.io/metadata.name: monitoring
               ports:
                 - protocol: TCP
-                  port: 8081
+                  port: 9090
 
   - it: replaces the default scraper peers instead of adding to them
     set:
@@ -327,12 +327,12 @@ tests:
                 matchLabels:
                   app.kubernetes.io/name: alloy
 
-  - it: follows the admin port the chart derives
+  - it: follows the metrics port the chart derives
     set:
       scraper:
         enabled: true
       service:
-        adminPort: 9000
+        metricsPort: 9000
     asserts:
       - equal:
           path: spec.ingress[0].ports
@@ -350,7 +350,7 @@ tests:
         extraIngress:
           - ports:
               - protocol: TCP
-                port: 9090
+                port: 9100
     asserts:
       - lengthEqual:
           path: spec.ingress
@@ -360,10 +360,10 @@ tests:
           value: 8080
       - equal:
           path: spec.ingress[1].ports[0].port
-          value: 8081
+          value: 9090
       - equal:
           path: spec.ingress[2].ports[0].port
-          value: 9090
+          value: 9100
 
   - it: fails when the scraper peer list is empty
     set:
@@ -376,7 +376,7 @@ tests:
       - failedTemplate:
           errorMessage: >-
             networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
-            admin port from every source.
+            metrics port from every source.
 
   - it: skips the scraper guard while the chart leaves the call out
     set:

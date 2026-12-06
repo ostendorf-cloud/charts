@@ -17,7 +17,7 @@
         },
         "scraper": {
           "type": "object",
-          "description": "Who may scrape the admin port. An empty list fails the render, see the README.",
+          "description": "Who may scrape the metrics port. An empty list fails the render, see the README.",
           "properties": { "from": { "$ref": "#/definitions/peers" } },
           "additionalProperties": false
         },

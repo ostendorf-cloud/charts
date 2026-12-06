@@ -36,9 +36,9 @@ the rules to the policy skeleton.
 {{- $ingress = append $ingress (include "ostendorf-netpol.ingressRule" (dict "from" $np.ingress.from "port" .Values.service.port) | fromYaml) }}
 {{- $withIngress = true }}
 {{- end }}
-{{- /* The admin port from the scraper only. The chart skips the call to get no rule, because an empty list fails it. */}}
+{{- /* The metrics port from the scraper only. The chart skips the call to get no rule, because an empty list fails it. */}}
 {{- if .Values.scraper.enabled }}
-{{- $ingress = append $ingress (include "ostendorf-netpol.scraperRule" (dict "from" $np.scraper.from "port" .Values.service.adminPort) | fromYaml) }}
+{{- $ingress = append $ingress (include "ostendorf-netpol.scraperRule" (dict "from" $np.scraper.from "port" .Values.service.metricsPort) | fromYaml) }}
 {{- $withIngress = true }}
 {{- end }}
 {{- if $withIngress }}

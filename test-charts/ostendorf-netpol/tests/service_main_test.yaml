@@ -1,0 +1,52 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: reference main Service
+templates:
+  - templates/service.yaml
+  - templates/service-metrics.yaml
+tests:
+  - it: renders the main Service without a metrics port
+    template: templates/service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-netpol
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: 8080
+              protocol: TCP
+      - notExists:
+          path: metadata.labels["app.kubernetes.io/component"]
+
+  - it: gives the main Service no port named metrics even with a custom metrics port
+    template: templates/service.yaml
+    set:
+      service:
+        metricsPort: 9100
+    asserts:
+      - notContains:
+          path: spec.ports
+          content:
+            name: metrics
+            port: 9100
+            targetPort: metrics
+            protocol: TCP
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+
+  - it: puts the component label on the metrics Service only
+    template: templates/service-metrics.yaml
+    asserts:
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-netpol-metrics
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: metrics

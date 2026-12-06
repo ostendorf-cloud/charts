@@ -84,6 +84,19 @@ Status: draft for review, issue 2.
 - Adding the rule and the ServiceMonitor to an app chart is one issue per chart.
   Enabling the monitors belongs to the infrastructure repository.
 
+#### Amendment 2026-12-06, issue 17
+
+- The owner removed the admin port. The metrics port is 9090 and every name is `metrics`.
+  The decision above holds with the admin port 8081 read as the metrics port 9090 and the name `admin` read as `metrics`.
+- The metrics Service is `<fullname>-metrics`, of type `ClusterIP`, with only the port `metrics`.
+  It carries the selector labels of the chart plus `app.kubernetes.io/component: metrics`. The main Service never does.
+  The rule holds for every repository.
+- The ServiceMonitor endpoint is the port `metrics` of the metrics Service and the path `/metrics`.
+  It selects that Service by the selector labels plus the component label.
+- The reference templates are `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`
+  and `service-metrics.yaml`. An app chart copies them.
+- `scraperRule` defaults to port 9090. The 9090 default is as unverified as the 8081 default was.
+
 ## Alternatives
 
 - Copy the template into each chart.
@@ -97,7 +110,7 @@ Status: draft for review, issue 2.
 - A ServiceMonitor helper in the library.
   - Dropped: a ServiceMonitor is a CRD object, and a helper renders no CRD.
 - A PodMonitor variant.
-  - Left out: the apps expose a Service port named `admin`. Add it when a workload has no Service.
+  - Left out: the apps expose a Service port named `metrics`. Add it when a workload has no Service.
 
 ## Open questions
 

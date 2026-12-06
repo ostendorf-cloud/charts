@@ -34,7 +34,7 @@ networkPolicy:
               kubernetes.io/metadata.name: monitoring
       ports:
         - protocol: TCP
-          port: 9090
+          port: 9100
   extraEgress:
     - to:
         - podSelector:

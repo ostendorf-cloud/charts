@@ -1,0 +1,24 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: reference Deployment
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: names the container port metrics, the target of the metrics Service
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+
+  - it: follows service.metricsPort
+    set:
+      service:
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 9100
