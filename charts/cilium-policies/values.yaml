@@ -1,0 +1,30 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# DNS visibility (ADR 50). Every pod's DNS to the cluster DNS server goes
+# through the Cilium agent's DNS proxy, which is the only place Cilium parses
+# DNS: without it Hubble shows no DNS flows and its dns metrics stay empty.
+#
+# The policy allows every name and turns default deny off in both directions,
+# so it changes no verdict. It does make every selected pod's DNS depend on the
+# agent of its node: while that agent restarts, DNS from the node's pods times
+# out and the resolvers retry.
+dnsVisibility:
+  # false renders nothing, which is the way back out in code. In an incident,
+  # deleting the CiliumClusterwideNetworkPolicy is faster
+  # (docs/guides/observability.md).
+  enabled: true
+
+  # The cluster DNS server. DNS to these pods on port 53, UDP and TCP, is
+  # redirected. Its labels are the CoreDNS chart's k8s-app label, which it sets
+  # with isClusterService. Socket load balancing translates the Service address
+  # to a pod before policy sees the packet, so this names the pods and their
+  # container port, not the Service.
+  server:
+    namespace: coredns
+    labels:
+      k8s-app: coredns
+
+  # Namespaces whose pods are not selected. The server's own namespace is
+  # always left out, so CoreDNS and its upstream queries stay untouched.
+  excludedNamespaces: []

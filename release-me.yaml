@@ -42,3 +42,8 @@ components:
     files:
       - path: charts/cilium-bgp/Chart.yaml
         updater: helm
+  cilium-policies:
+    path: charts/cilium-policies
+    files:
+      - path: charts/cilium-policies/Chart.yaml
+        updater: helm
