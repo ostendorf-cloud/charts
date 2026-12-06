@@ -1,0 +1,29 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The application's own directory: its SQLite database, its settings and its
+cache. Kept on release removal, because nothing rebuilds a Sonarr library or a
+qBittorrent queue. Replicated Longhorn rather than longhorn-local, so a node
+change does not cost the configuration, and it is in the nightly backup
+(ADR 40, ADR 83).
+*/ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-config
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: media
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ required "config.storageClass is required" .Values.config.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required "config.size is required" .Values.config.size | quote }}

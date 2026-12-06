@@ -1,0 +1,90 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One application of the media stack: a Deployment, its Service, and the
+# configuration volume it keeps its SQLite database in (ADR 83). The release
+# name is the application's name and every object is named after it.
+
+# Image reference with tag and digest. Required.
+image: ""
+
+# The port the application listens on, and so the port the Service forwards to.
+# Required.
+port: 0
+
+# The configuration directory: the SQLite database, the settings, the cache an
+# application keeps next to them. Longhorn, kept on release removal, because
+# nothing rebuilds it.
+config:
+  storageClass: longhorn
+  size: 1Gi
+  mountPath: /config
+
+# The library on the NAS, as the claim another release creates. Empty leaves
+# the mount out entirely, which is right for the applications that only talk to
+# the others (ADR 83).
+media:
+  claim: ""
+  mountPath: /media
+
+# The numbers the files on the dataset carry. The linuxserver images map their
+# own user to them with PUID and PGID; everything else gets them as the pod's
+# user and group, which is why both are rendered either way.
+uid: 568
+gid: 568
+
+# Whether the image takes PUID and PGID. A linuxserver image starts as root,
+# fixes ownership and drops to that user; the others run as the pod's user
+# directly.
+usermap: true
+
+# The third case: an image that neither maps PUID nor tolerates a user of ours,
+# because it writes inside its own installation. Nothing is set and it runs as
+# the user it was built with, which is root for the images here.
+imageUser: false
+
+timezone: Europe/Berlin
+
+# The cluster's DNS domain, for the search list a VPN pod gets handed instead
+# of the cluster default.
+clusterDomain: cluster.local
+
+# A path that answers without a session, for the HTTP probes. Empty falls back
+# to a TCP connect, which is all some of these applications offer.
+probePath: ""
+
+# Plain environment, as a map. Nothing secret: secrets come from the Secret
+# below.
+env: {}
+
+# A Secret another release builds from OpenBao, loaded with envFrom, and the
+# checksum of its composition so a changed value rolls the pod. Empty leaves
+# both out, for an application that has no secret at all.
+secretName: ""
+secretChecksum: ""
+
+# The VPN sidecar. With it the pod's traffic leaves through the tunnel and
+# nothing else: Gluetun owns the default route in the pod's network namespace,
+# and the application cannot reach the internet when the tunnel is down.
+#
+# outboundSubnets are what stays reachable without the tunnel: the pod and
+# service networks, so cluster DNS and the other applications still answer, and
+# the node network, so the kubelet's probes get their replies.
+#
+# secretName holds WIREGUARD_PRIVATE_KEY and is required when enabled.
+vpn:
+  enabled: false
+  image: ""
+  # The IPv4 cluster DNS address, the pod's only resolver while the tunnel owns
+  # its default route. Required when enabled.
+  dnsServer: ""
+  secretName: ""
+  secretChecksum: ""
+  provider: nordvpn
+  type: wireguard
+  countries: ""
+  mtu: 1420
+  outboundSubnets: ""
+  resources: {}
+
+resources: {}

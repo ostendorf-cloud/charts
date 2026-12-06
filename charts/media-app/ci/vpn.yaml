@@ -1,0 +1,36 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every optional part switched on, behind the VPN sidecar.
+image: registry.example/qbittorrent:1
+port: 8080
+config:
+  storageClass: fast
+  size: 2Gi
+  mountPath: /data
+media:
+  claim: media-library
+  mountPath: /library
+uid: 1000
+gid: 1001
+usermap: false
+timezone: UTC
+probePath: /api/health
+env:
+  WEBUI_PORT: 8080
+secretName: qbittorrent-secrets
+secretChecksum: abc123
+vpn:
+  enabled: true
+  image: registry.example/gluetun:1
+  dnsServer: 10.96.0.10
+  secretName: qbittorrent-vpn
+  secretChecksum: def456
+  countries: Germany
+  outboundSubnets: 10.0.0.0/8,192.0.2.0/24
+  resources:
+    limits:
+      memory: 128Mi
+resources:
+  limits:
+    memory: 1Gi

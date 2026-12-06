@@ -1,0 +1,247 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One replica, Recreate: every application here keeps a SQLite database on a
+ReadWriteOnce volume, and two of them writing it would corrupt it (ADR 83).
+
+With vpn.enabled the Gluetun sidecar shares this pod's network namespace and
+owns its default route, which is what `network_mode: service:gluetun` was in
+the compose stack. It needs NET_ADMIN to build the tunnel and MKNOD to create
+/dev/net/tun itself, which is why there is no hostPath for the device.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    app.kubernetes.io/part-of: media
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+        app.kubernetes.io/part-of: media
+      annotations:
+        checksum/env: {{ .Values.env | toYaml | sha256sum }}
+        {{- if .Values.secretName }}
+        checksum/secret: {{ required "secretChecksum is required with secretName" .Values.secretChecksum | quote }}
+        {{- end }}
+        {{- if .Values.vpn.enabled }}
+        checksum/vpn: {{ required "vpn.secretChecksum is required when the VPN is enabled" .Values.vpn.secretChecksum | quote }}
+        {{- end }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      {{- if .Values.vpn.enabled }}
+      # The IPv4 cluster DNS alone. The default resolver list holds both
+      # families, the kill switch allows the IPv4 cluster networks only, and a
+      # query that leaves over IPv6 is answered with "operation not permitted".
+      # The same searches and ndots the cluster default would have given.
+      dnsPolicy: None
+      dnsConfig:
+        nameservers:
+          - {{ required "vpn.dnsServer is required when the VPN is enabled" .Values.vpn.dnsServer | quote }}
+        searches:
+          - {{ printf "%s.svc.%s" .Release.Namespace (required "clusterDomain is required" .Values.clusterDomain) | quote }}
+          - {{ printf "svc.%s" .Values.clusterDomain | quote }}
+          - {{ .Values.clusterDomain | quote }}
+        options:
+          - name: ndots
+            value: "5"
+      {{- end }}
+      securityContext:
+        {{- if and (not .Values.usermap) (not .Values.imageUser) }}
+        runAsUser: {{ required "uid is required" .Values.uid }}
+        runAsGroup: {{ required "gid is required" .Values.gid }}
+        {{- end }}
+        fsGroup: {{ required "gid is required" .Values.gid }}
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: config
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-config
+        {{- if .Values.media.claim }}
+        - name: media
+          persistentVolumeClaim:
+            claimName: {{ .Values.media.claim }}
+        {{- end }}
+        - name: tmp
+          emptyDir:
+            sizeLimit: 1Gi
+        {{- if .Values.vpn.enabled }}
+        - name: vpn-tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        {{- end }}
+      containers:
+        {{- if .Values.vpn.enabled }}
+        # First, so its logs are the ones `kubectl logs` shows without a name
+        # when the tunnel is what broke.
+        - name: vpn
+          image: {{ required "vpn.image is required when the VPN is enabled" .Values.vpn.image | quote }}
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: VPN_SERVICE_PROVIDER
+              value: {{ .Values.vpn.provider | quote }}
+            - name: VPN_TYPE
+              value: {{ .Values.vpn.type | quote }}
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+            {{- with .Values.vpn.countries }}
+            - name: SERVER_COUNTRIES
+              value: {{ . | quote }}
+            {{- end }}
+            # Set, not discovered: the probe needs ICMP through the tunnel and
+            # has reported 1440, which carries a DNS query and loses a TLS
+            # record. NordVPN's own clients use 1420.
+            - name: WIREGUARD_MTU
+              value: {{ required "vpn.mtu is required when the VPN is enabled" .Values.vpn.mtu | quote }}
+            # Everything inside the cluster keeps answering without the tunnel,
+            # the kubelet's probes included.
+            - name: FIREWALL_OUTBOUND_SUBNETS
+              value: {{ required "vpn.outboundSubnets is required: without them the pod loses cluster DNS and its probes" .Values.vpn.outboundSubnets | quote }}
+            # Inbound is a separate list from the subnets above, and without the
+            # application's port on it the kill switch drops the kubelet's probe
+            # and the Gateway's requests alike: "dial tcp <pod ip>:<port>: i/o
+            # timeout" while the application is listening. Upstream's own note
+            # on this option is that it is needed for Kubernetes sidecars.
+            - name: FIREWALL_INPUT_PORTS
+              value: {{ required "port is required" .Values.port | quote }}
+            # Keep the process at root, which this container runs as anyway:
+            # Gluetun otherwise drops to uid 1000 for its own files and then
+            # cannot write /tmp/gluetun/ip, the one file it insists on.
+            - name: PUID
+              value: "0"
+            - name: PGID
+              value: "0"
+            # No DNS_* here on purpose. Gluetun's built-in resolver stays on,
+            # which is its default and what the compose stack ran: it rewrites
+            # this container's own /etc/resolv.conf only, and resolv.conf is per
+            # container rather than per network namespace, so the application
+            # next to it keeps cluster DNS either way. Turning the resolver off
+            # is also not a single switch: without it Gluetun demands a plain
+            # upstream type and a plain upstream address, and refuses to start
+            # with neither. It listens on 127.0.0.1:53, which is why
+            # NET_BIND_SERVICE is below.
+          envFrom:
+            - secretRef:
+                name: {{ required "vpn.secretName is required when the VPN is enabled" .Values.vpn.secretName }}
+          volumeMounts:
+            # Its own writable /tmp: the public IP file is /tmp/gluetun/ip, and
+            # the image ships no such directory.
+            - name: vpn-tmp
+              mountPath: /tmp
+          securityContext:
+            # Root, whatever the application next to it runs as: the pod's
+            # securityContext applies to this container too, and an uid of its
+            # own leaves Gluetun unable to write the firewall rules it builds
+            # the kill switch from ("no iptables supported found ... you must
+            # be root"), so there would be a tunnel and no kill switch.
+            runAsUser: 0
+            runAsGroup: 0
+            capabilities:
+              add:
+                - NET_ADMIN
+                - MKNOD
+                # The built-in resolver listens on 127.0.0.1:53, and with ALL
+                # dropped not even root may bind a port below 1024.
+                - NET_BIND_SERVICE
+                # Path MTU discovery probes with ICMP, which is a raw socket.
+                # Without it Gluetun falls back to 1320 on every connect.
+                - NET_RAW
+              drop:
+                - ALL
+            allowPrivilegeEscalation: false
+          {{- with .Values.vpn.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+        {{- end }}
+        - name: app
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ required "port is required" .Values.port }}
+              protocol: TCP
+          env:
+            - name: TZ
+              value: {{ .Values.timezone | quote }}
+            {{- if and .Values.usermap (not .Values.imageUser) }}
+            - name: PUID
+              value: {{ required "uid is required" .Values.uid | quote }}
+            - name: PGID
+              value: {{ required "gid is required" .Values.gid | quote }}
+            {{- end }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+          {{- if .Values.secretName }}
+          envFrom:
+            - secretRef:
+                name: {{ .Values.secretName }}
+          {{- end }}
+          volumeMounts:
+            - name: config
+              mountPath: {{ .Values.config.mountPath }}
+            {{- if .Values.media.claim }}
+            - name: media
+              mountPath: {{ .Values.media.mountPath }}
+            {{- end }}
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            {{- if .Values.probePath }}
+            httpGet:
+              path: {{ .Values.probePath | quote }}
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: http
+            {{- end }}
+            periodSeconds: 10
+            # A first start builds the database, and behind the VPN it also
+            # waits for the tunnel.
+            failureThreshold: 60
+          readinessProbe:
+            {{- if .Values.probePath }}
+            httpGet:
+              path: {{ .Values.probePath | quote }}
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: http
+            {{- end }}
+            periodSeconds: 10
+          livenessProbe:
+            {{- if .Values.probePath }}
+            httpGet:
+              path: {{ .Values.probePath | quote }}
+              port: http
+            {{- else }}
+            tcpSocket:
+              port: http
+            {{- end }}
+            periodSeconds: 30
+            failureThreshold: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false
