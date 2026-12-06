@@ -1,0 +1,32 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The node takes no address on these VLANs, it only passes frames. A VM gets its
+address from whatever serves DHCP on that VLAN, exactly as a physical machine
+would, so ipam is left empty: a second IPAM here would fight the existing DHCP
+server.
+
+The attachments live in the release namespace. A VM in another namespace
+references one as <namespace>/vlan<id>.
+*/ -}}
+{{- range .Values.vlans }}
+{{- $vlan := . | int64 }}
+---
+apiVersion: k8s.cni.cncf.io/v1
+kind: NetworkAttachmentDefinition
+metadata:
+  name: vlan{{ $vlan }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  config: |
+    {
+      "cniVersion": "0.3.1",
+      "name": "vlan{{ $vlan }}",
+      "type": "bridge",
+      "bridge": "br{{ $vlan }}",
+      "macspoofchk": false,
+      "ipam": {}
+    }
+{{- end }}

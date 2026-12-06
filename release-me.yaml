@@ -117,3 +117,8 @@ components:
     files:
       - path: charts/victoria-stack/Chart.yaml
         updater: helm
+  vm-networks:
+    path: charts/vm-networks
+    files:
+      - path: charts/vm-networks/Chart.yaml
+        updater: helm
