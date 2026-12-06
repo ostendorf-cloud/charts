@@ -1,0 +1,54 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: cluster rules
+templates:
+  - cluster-rules.yaml
+release:
+  name: alert-rules
+  namespace: monitoring
+tests:
+  - it: gates the slow gRPC alert on a method that carries traffic
+    asserts:
+      - matchRegex:
+          path: spec.groups[?(@.name=="etcd-grpc")].rules[0].expr
+          pattern: grpc_server_handling_seconds_count.* > 1
+      - equal:
+          path: spec.groups[?(@.name=="etcd-grpc")].rules[0].for
+          value: 15m
+      - equal:
+          path: spec.groups[?(@.name=="etcd-grpc")].rules[0].labels.severity
+          value: warning
+
+  - it: names the method in the slow gRPC summary
+    asserts:
+      - matchRegex:
+          path: spec.groups[?(@.name=="etcd-grpc")].rules[0].annotations.summary
+          pattern: \{\{ \$labels\.grpc_method \}\}
+
+  - it: watches IO saturation on the physical disks only
+    asserts:
+      - matchRegex:
+          path: spec.groups[?(@.name=="nodes-hardware")].rules[?(@.alert=="NvmeIoSaturation")].expr
+          pattern: device=~"nvme\[0-9\]\+n\[0-9\]\+"
+      - equal:
+          path: spec.groups[?(@.name=="nodes-hardware")].rules[?(@.alert=="NvmeIoSaturation")].for
+          value: 30m
+
+  - it: calls stuck IO stuck on a disk and on a Longhorn volume
+    asserts:
+      - matchRegex:
+          path: spec.groups[?(@.name=="nodes-hardware")].rules[?(@.alert=="DiskIoStuck")].expr
+          pattern: min_over_time\(node_disk_io_now\{.*\}\[30m\]\) > 0
+      - matchRegex:
+          path: spec.groups[?(@.name=="nodes-hardware")].rules[?(@.alert=="DiskIoStuck")].expr
+          pattern: device=~"nvme\[0-9\]\+n\[0-9\]\+"\}
+
+  - it: ignores a departed peer when comparing the filer subscriptions
+    asserts:
+      - matchRegex:
+          path: spec.groups[?(@.name=="seaweedfs")].rules[?(@.alert=="SeaweedFSFilerSubscriptionLagging")].expr
+          pattern: max\(max by \(pod\)
+      - matchRegex:
+          path: spec.groups[?(@.name=="seaweedfs")].rules[?(@.alert=="SeaweedFSFilerSubscriptionLagging")].expr
+          pattern: min\(max by \(pod\)

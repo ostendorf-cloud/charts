@@ -1,0 +1,297 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Own alerts for platform components whose projects publish none (ADR 60):
+External Secrets, Cilium, oauth2-proxy, Keycloak, and Harbor's registry next
+to the Harbor mixin, and the retention jobs of the postgres-retention chart
+(ADR 68). Scrape failures are TargetDown's, in cluster-rules.yaml.
+
+The metric names are read from the projects' docs, dashboards and sources;
+make check-dashboard-metrics reports any that returns no series (ADR 64).
+
+The {{ $labels }} templates are vmalert's, written as Helm literals.
+*/ -}}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: platform
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    # A secret that stops syncing fails silently (pitfalls): the Secret keeps
+    # its last value, or never exists. The chart's ServiceMonitor does not
+    # honour labels, so the ExternalSecret's namespace arrives as
+    # exported_namespace and namespace is external-secrets'.
+    - name: external-secrets
+      rules:
+        - alert: ExternalSecretNotReady
+          expr: externalsecret_status_condition{condition="Ready", status="False"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`ExternalSecret {{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.name }} is not ready.`}}'
+            description: A sealed OpenBao, a missing path or a policy without the path; kubectl get externalsecrets -A.
+        - alert: ClusterSecretStoreNotReady
+          expr: clustersecretstore_status_condition{condition="Ready", status="False"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`ClusterSecretStore {{ $labels.name }} cannot reach OpenBao.`}}'
+        - alert: ExternalSecretSyncFailing
+          expr: sum by (namespace, exported_namespace, name) (increase(externalsecret_sync_calls_error[15m])) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`ExternalSecret {{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.name }} keeps failing to sync.`}}'
+
+    # A privacy policy promises the retention these jobs enforce (ADR 68).
+    # Every one is named <app>-retention and runs daily, so the 26 hours of
+    # the backup jobs; one that never succeeded counts from its creation.
+    - name: retention
+      rules:
+        - alert: RetentionJobOverdue
+          expr: |
+            (
+              time() - kube_cronjob_status_last_successful_time{job="kube-state-metrics", cronjob=~".+-retention"}
+              or
+              (time() - kube_cronjob_created{job="kube-state-metrics", cronjob=~".+-retention"})
+                unless on (namespace, cronjob) kube_cronjob_status_last_successful_time
+            ) > 26 * 3600
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.namespace }}/{{ $labels.cronjob }} has not deleted old rows for {{ $value | humanizeDuration }}; a privacy policy promises that retention.`}}'
+
+    - name: cilium
+      rules:
+        - alert: CiliumUnreachableNodes
+          expr: max by (node, instance) (cilium_unreachable_nodes) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The Cilium agent at {{ $labels.instance }} cannot reach {{ $value }} nodes.`}}'
+        - alert: CiliumBpfMapPressure
+          expr: max by (instance, map_name) (cilium_bpf_map_pressure) > 0.9
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`BPF map {{ $labels.map_name }} on {{ $labels.instance }} is {{ $value | humanizePercentage }} full; new entries fail when it is.`}}'
+        - alert: CiliumEndpointsInvalid
+          expr: sum by (instance) (cilium_endpoint_state{endpoint_state="invalid"}) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value }} Cilium endpoints on {{ $labels.instance }} are invalid.`}}'
+        # The cluster's half of the router sessions (ADR 16); MKTXP reports the
+        # router's half.
+        - alert: CiliumBgpSessionDown
+          expr: cilium_bgp_control_plane_session_state != 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`BGP session of {{ $labels.instance }} to {{ $labels.neighbor }} is not established; LoadBalancer addresses on that node are not announced.`}}'
+
+    # oauth2-proxy guards every admin UI through the Gateway (ADR 52).
+    - name: oauth2-proxy
+      rules:
+        - alert: OAuth2ProxyErrors
+          expr: |
+            sum(rate(oauth2_proxy_requests_total{code=~"5.."}[5m]))
+              / sum(rate(oauth2_proxy_requests_total[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of oauth2-proxy requests fail; admin UIs behind it refuse logins.`}}'
+
+    # Keycloak's observability guide gives SLIs, no alerts (ADR 51, ADR 60).
+    - name: keycloak
+      rules:
+        - alert: KeycloakServerErrors
+          expr: |
+            sum(rate(http_server_requests_seconds_count{job="keycloak-service", outcome="SERVER_ERROR"}[5m]))
+              / sum(rate(http_server_requests_seconds_count{job="keycloak-service"}[5m])) > 0.01
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of Keycloak requests end in a server error.`}}'
+        - alert: KeycloakDatabasePoolExhausted
+          expr: max by (pod) (agroal_awaiting_count{job="keycloak-service"}) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Requests on {{ $labels.pod }} wait for a database connection.`}}'
+
+    # Next to the Harbor mixin's HarborComponentStatus and quota alert; its
+    # error rate alert is dropped (monitoring.dropped_alerts). The chart's
+    # ServiceMonitor takes job from app.kubernetes.io/name, harbor for every
+    # component, so the registry is its Service.
+    - name: harbor
+      rules:
+        - alert: HarborRegistryServerErrors
+          expr: |
+            sum(rate(registry_http_requests_total{service="harbor-registry", code=~"5.."}[5m]))
+              / sum(rate(registry_http_requests_total{service="harbor-registry"}[5m])) > 0.05
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of registry requests end in a server error; check SeaweedFS.`}}'
+        - alert: HarborStorageSlow
+          expr: |
+            histogram_quantile(0.99, sum by (le) (rate(registry_storage_action_seconds_bucket{service="harbor-registry"}[10m]))) > 10
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Harbor storage actions take {{ $value | humanizeDuration }} at the 99th percentile.`}}'
+
+    # Immich (ADR 75) and Gotenberg (ADR 78), the two apps of milestone 10b
+    # that expose metrics at all. Paperless, Ollama and Tika expose none, so
+    # they have no rule of their own by ADR 60's own standard.
+    #
+    # Immich names a series per queue and only once that queue has run, so the
+    # regular expression matches whatever exists rather than a fixed list. The
+    # selector is the service label the chart's ServiceMonitor produces, as
+    # Harbor's rules above use it.
+    - name: immich
+      rules:
+        - alert: ImmichJobsStuck
+          expr: |
+            (sum({__name__=~"immich_queues_.+_active", service="immich-server"}) > 0)
+              and (sum(increase({__name__=~"immich_jobs_.+_success_total", service="immich-server"}[6h])) == 0)
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Immich has {{ $value }} jobs active and none finished in six hours; the microservices worker or its machine learning service is wedged.`}}'
+
+    # Gotenberg's four gauges are the only metric backed signal on the office
+    # and email conversion path. Both max queue size flags default to
+    # unbounded, so a backlog grows silently instead of being rejected.
+    #
+    # Deliberately no rule on gotenberg_*_restarts_count: Chromium restarts
+    # every 100 conversions and LibreOffice every 10 by design, so that gauge
+    # climbing is health, not failure.
+    - name: gotenberg
+      rules:
+        - alert: GotenbergConversionBacklog
+          expr: |
+            max(gotenberg_chromium_requests_queue_size) > 5
+              or max(gotenberg_libreoffice_requests_queue_size) > 5
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value }} documents wait for conversion; Paperless consumes office files and email through Gotenberg.`}}'
+
+    # OpenCloud (ADR 73). Four metrics in 7.2.4, of which two make a rule: the
+    # share of requests the proxy answered with a 5xx. errors_total counts
+    # exactly those, so user 4xx is not in it. The second condition is a
+    # traffic guard, or a single failed background poll at night is a hundred
+    # percent of the traffic.
+    - name: opencloud
+      rules:
+        - alert: OpenCloudServerErrors
+          expr: |
+            (sum(rate(opencloud_proxy_errors_total[5m])) / sum(rate(opencloud_proxy_requests_total[5m])) > 0.05)
+              and (sum(rate(opencloud_proxy_requests_total[5m])) > 0.1)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of OpenCloud requests end in a server error; the files are reached through this proxy.`}}'
+
+    # Collabora (ADR 74), whose metrics are behind its admin console's basic
+    # auth and whose chart's own fifteen alerts stay off: the rules of this
+    # estate live here. This is the one its own error counters see and nothing
+    # else does, a WOPI host it cannot reach, which means documents fail to
+    # load or to save while the pod is Ready and its route answers 200.
+    #
+    # Treated as a counter, which is what its documented set says it is; a
+    # gauge going from zero to one would fire this too, which is the same
+    # event.
+    - name: collabora
+      rules:
+        - alert: CollaboraStorageUnreachable
+          expr: increase(error_storage_connection{service="collabora"}[10m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Collabora could not reach OpenCloud {{ $value }} times in ten minutes; documents fail to load or to save.`}}'
+
+    # qarr (ADR 87), the first app on web-kit whose metrics are scraped. The
+    # three series are generic, http_requests_total and its histogram, so the
+    # selector is the job label, which the ServiceMonitor sets to the Service
+    # name and that is the release name.
+    #
+    # The page itself never calls the server once it is loaded, so the traffic
+    # these counters see is the API, the preset logos and the first load. The
+    # second condition is the traffic guard OpenCloud's rule has, for the same
+    # reason: one failed request at night is otherwise a hundred percent.
+    - name: qarr
+      rules:
+        - alert: QarrServerErrors
+          expr: |
+            (sum(rate(http_requests_total{job="qarr", status=~"5.."}[5m])) / sum(rate(http_requests_total{job="qarr"}[5m])) > 0.05)
+              and (sum(rate(http_requests_total{job="qarr"}[5m])) > 0.1)
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of qarr requests end in a server error; the API and the preset logos are behind this.`}}'
+
+    # The CoreDNS mixin's forward alerts, which are dropped
+    # (monitoring.dropped_alerts): CoreDNS 1.14 reports forwarding as
+    # coredns_proxy_* with proxy_name forward. Names, thresholds and severities
+    # as the mixin's.
+    - name: coredns-forward
+      rules:
+        - alert: CoreDNSForwardLatencyHigh
+          expr: |
+            histogram_quantile(0.99, sum without (pod, instance, rcode) (rate(coredns_proxy_request_duration_seconds_bucket{job="coredns-metrics", proxy_name="forward"}[5m]))) > 4
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`CoreDNS forwarding to {{ $labels.to }} takes {{ $value | humanizeDuration }} at the 99th percentile.`}}'
+        - alert: CoreDNSForwardErrorsHigh
+          expr: |
+            sum without (pod, instance, rcode) (rate(coredns_proxy_request_duration_seconds_count{job="coredns-metrics", proxy_name="forward", rcode="SERVFAIL"}[5m]))
+              / sum without (pod, instance, rcode) (rate(coredns_proxy_request_duration_seconds_count{job="coredns-metrics", proxy_name="forward"}[5m])) > 0.03
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of queries CoreDNS forwards to {{ $labels.to }} end in SERVFAIL.`}}'
+        - alert: CoreDNSForwardErrorsHigh
+          expr: |
+            sum without (pod, instance, rcode) (rate(coredns_proxy_request_duration_seconds_count{job="coredns-metrics", proxy_name="forward", rcode="SERVFAIL"}[5m]))
+              / sum without (pod, instance, rcode) (rate(coredns_proxy_request_duration_seconds_count{job="coredns-metrics", proxy_name="forward"}[5m])) > 0.01
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanizePercentage }} of queries CoreDNS forwards to {{ $labels.to }} end in SERVFAIL.`}}'
+        - alert: CoreDNSForwardHealthcheckFailureCount
+          expr: |
+            sum without (pod, instance) (rate(coredns_proxy_healthcheck_failures_total{job="coredns-metrics", proxy_name="forward"}[5m])) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`CoreDNS health checks of the upstream {{ $labels.to }} fail.`}}'

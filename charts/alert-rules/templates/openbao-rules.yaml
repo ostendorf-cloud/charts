@@ -1,0 +1,77 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+OpenBao's alerts (ADR 41, ADR 49), on the metrics of every server pod that the
+openbao release's PodMonitor scrapes as job openbao. OpenBao keeps Vault's
+metric prefix, vault_.
+
+A sealed pod reports vault_core_unsealed 0. A pod that answers its scrape but
+has no such series, once it expired from the 30 minute retention, counts as
+sealed too. Snapshot failures are alerted with the other backup jobs.
+
+Until each pod has been restarted after the telemetry config first arrives
+(OnDelete), its scrape needs a token and fails: OpenBaoMetricsDown and
+OpenBaoNoActiveNode fire until then, see milestone 06, phase 3.
+
+The {{ $labels }} templates are vmalert's, written as Helm literals.
+*/ -}}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: openbao
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    - name: openbao
+      rules:
+        # Nothing that reads a secret starts until it is unsealed by hand; the
+        # ten minutes leave room for doing that after a planned restart.
+        - alert: OpenBaoSealed
+          expr: |
+            vault_core_unsealed{job="openbao"} == 0
+              or (up{job="openbao"} == 1 unless on (namespace, pod) vault_core_unsealed{job="openbao"})
+          for: 10m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`OpenBao on {{ $labels.pod }} is sealed.`}}'
+            description: '{{`kubectl -n openbao exec -it {{ $labels.pod }} -- bao operator unseal`}}'
+        - alert: OpenBaoNoActiveNode
+          expr: max(vault_core_active{job="openbao"}) < 1 or absent(vault_core_active{job="openbao"})
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: No OpenBao pod is active; nothing can read or write a secret.
+        # Autopilot runs on the active node only. A pod that lost leadership
+        # keeps its last autopilot values for the retention's 30 minutes, so
+        # only the current leader's count.
+        - alert: OpenBaoRaftUnhealthy
+          expr: |
+            vault_autopilot_healthy{job="openbao"} == 0
+              and on (namespace, pod) vault_core_active{job="openbao"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Autopilot on {{ $labels.pod }} reports an unhealthy Raft member.`}}'
+        - alert: OpenBaoRaftNoFailureTolerance
+          expr: |
+            vault_autopilot_failure_tolerance{job="openbao"} < 1
+              and on (namespace, pod) vault_core_active{job="openbao"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: OpenBao's Raft cluster cannot lose another member without losing its quorum.
+        - alert: OpenBaoMetricsDown
+          expr: up{job="openbao"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`OpenBao on {{ $labels.pod }} does not answer on /v1/sys/metrics.`}}'

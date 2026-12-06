@@ -1,0 +1,433 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The cluster's own alerts, for what the kubernetes, node and etcd mixins do not
+cover (ADR 49). critical and warning go to Telegram; none goes nowhere.
+
+The {{ $labels }} templates are vmalert's, written as Helm literals.
+*/ -}}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: cluster
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    - name: heartbeat
+      rules:
+        # Always firing. Alertmanager sends it to Uptime Kuma's push monitor
+        # every minute once monitoring.heartbeat is on (ADR 67), which alerts
+        # from outside when it stops.
+        - alert: Watchdog
+          expr: vector(1)
+          labels:
+            severity: none
+          annotations:
+            summary: Alerting works end to end.
+
+    # Replaces the mixin's KubeClientCertificateExpiration (dropped_alerts):
+    # Talos' node apply controller signs in with a fresh 10 minute certificate,
+    # which always lands in the le=1800 bucket. A certificate that really
+    # expires spends a day in the ranges below first. le is matched with and
+    # without .0, the form ingestion writes is not verified.
+    - name: apiserver-client-certificates
+      rules:
+        - alert: KubeClientCertificateExpiresWithinDay
+          expr: |
+            (
+              sum by (instance) (rate(apiserver_client_certificate_expiration_seconds_bucket{job="kube-apiserver", le=~"86400(.0)?"}[5m]))
+              - sum by (instance) (rate(apiserver_client_certificate_expiration_seconds_bucket{job="kube-apiserver", le=~"1800(.0)?"}[5m]))
+            ) > 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`A client authenticates to {{ $labels.instance }} with a certificate that expires within a day.`}}'
+            description: Talos' own 10 minute certificates are excluded. Find the client with kubectl logs of the API server or the audit log.
+        - alert: KubeClientCertificateExpiresWithinWeek
+          expr: |
+            (
+              sum by (instance) (rate(apiserver_client_certificate_expiration_seconds_bucket{job="kube-apiserver", le=~"604800(.0)?"}[5m]))
+              - sum by (instance) (rate(apiserver_client_certificate_expiration_seconds_bucket{job="kube-apiserver", le=~"86400(.0)?"}[5m]))
+            ) > 0
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`A client authenticates to {{ $labels.instance }} with a certificate that expires within a week.`}}'
+
+    # kube-prometheus' TargetDown (general.libsonnet, v0.16.0), for every job
+    # that has no down alert of its own (ADR 60), which say more about what it
+    # means: the monitoring backends, SeaweedFS, OpenBao, Dragonfly, the
+    # devices (device-rules.yaml), the uptime probes (uptime-rules.yaml), the
+    # control plane and CoreDNS through their mixins, kube-state-metrics
+    # through BackupAlertsBlind.
+    - name: targets
+      rules:
+        - alert: TargetDown
+          expr: |
+            100 * (
+              count by (job, namespace, service) (up{job!~"vmsingle-.*|vlsingle-.*|vtsingle-.*|seaweedfs.*|openbao|dragonfly|snmp|mktxp|blackbox-exporter|kubelet|cadvisor|kube-apiserver|kube-scheduler|kube-controller-manager|etcd|coredns-metrics|kube-state-metrics"} == 0)
+              / count by (job, namespace, service) (up{job!~"vmsingle-.*|vlsingle-.*|vtsingle-.*|seaweedfs.*|openbao|dragonfly|snmp|mktxp|blackbox-exporter|kubelet|cadvisor|kube-apiserver|kube-scheduler|kube-controller-manager|etcd|coredns-metrics|kube-state-metrics"})
+            ) > 10
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ printf "%.0f" $value }}% of the {{ $labels.job }} targets in {{ $labels.namespace }} are down.`}}'
+
+    - name: nodes
+      rules:
+        # The done test of milestone 06, and worth knowing any time.
+        - alert: NodeRebooted
+          # By instance only, the node's name: the exporter's pod labels would
+          # otherwise name the node-exporter pod as where it happened.
+          expr: max by (instance) (changes(node_boot_time_seconds{job="node-exporter"}[15m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.instance }} rebooted in the last 15 minutes.`}}'
+
+    # Next to the smartctl chart's own rules (ADR 59), which fire on errors but
+    # not on wear. percentage_used is the NVMe estimate of life used and may
+    # pass 100.
+    - name: nodes-hardware
+      rules:
+        - alert: NvmeWearHigh
+          expr: smartctl_device_percentage_used > 80
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.device }} on {{ $labels.instance }} has used {{ $value }}% of its rated life.`}}'
+        # Replaces the node mixin's NodeDiskIOSaturation (dropped_alerts), which
+        # selects device!="" and so fires on the Longhorn volumes attached over
+        # iSCSI as sd*. Same threshold and window, on the physical disks only.
+        # A volume is watched through longhorn_volume_*, which carries pvc and
+        # pvc_namespace and can be acted on.
+        - alert: NvmeIoSaturation
+          expr: rate(node_disk_io_time_weighted_seconds_total{job="node-exporter", device=~"nvme[0-9]+n[0-9]+"}[5m]) > 10
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The IO queue on {{ $labels.device }} of {{ $labels.instance }} is {{ $value | humanize }} deep.`}}'
+            description: The disk cannot keep up with what is asked of it; look for the workload whose volume sits on that disk.
+        # Requests that never complete, which no mixin watches. In flight drains
+        # in milliseconds on a disk that works, so a count that did not reach
+        # zero once in half an hour is stuck IO and not load.
+        #
+        # NVMe only, deliberately. node-2 showed 47 in flight on a Longhorn
+        # volume at 100% busy, and everything else said that volume was fine: no
+        # SCSI error in the kernel log, the filesystem mounted, and the workload
+        # on it serving. Until that counter is shown to mean the same thing on an
+        # iSCSI device as on a disk, it is not something to alert on.
+        - alert: DiskIoStuck
+          expr: min_over_time(node_disk_io_now{job="node-exporter", device=~"nvme[0-9]+n[0-9]+"}[30m]) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.device }} on {{ $labels.instance }} has had {{ $value }} request(s) in flight for half an hour.`}}'
+            description: Nothing on that disk has completed in half an hour; the node will not drain or shut down cleanly while it holds.
+
+    # etcd shares the system disk with u-longhorn-local. The mixin warns at a
+    # 99th percentile WAL fsync of 0.5 s; this warns well before etcd suffers.
+    - name: etcd-disk
+      rules:
+        - alert: EtcdWalFsyncSlow
+          expr: histogram_quantile(0.99, sum by (instance, le) (rate(etcd_disk_wal_fsync_duration_seconds_bucket{job="etcd"}[5m]))) > 0.1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`etcd WAL fsync on {{ $labels.instance }} is {{ $value | humanizeDuration }} at the 99th percentile.`}}'
+            description: The system disk is shared with u-longhorn-local; look for Longhorn local volumes writing heavily on that node.
+        - alert: EtcdBackendCommitSlow
+          expr: histogram_quantile(0.99, sum by (instance, le) (rate(etcd_disk_backend_commit_duration_seconds_bucket{job="etcd"}[5m]))) > 0.25
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`etcd backend commits on {{ $labels.instance }} take {{ $value | humanizeDuration }} at the 99th percentile.`}}'
+
+    # Replaces the mixin's etcdGRPCRequestsSlow (dropped_alerts). Upstream sums
+    # only without(grpc_type), so the percentile is per grpc_method, and a
+    # method with little traffic has a handful of samples per window: LeaseGrant
+    # runs at 0.21/s per member, where one slow request puts the quantile in the
+    # 0.25 bucket and pages critical for ten minutes. The rate floor keeps the
+    # methods that carry traffic, which is what the alert is about: Txn at 14/s
+    # on the member the writes land on.
+    #
+    # The threshold sits between the 0.1 and 0.25 buckets of the default set, so
+    # the value is interpolated and moves across it on its own. Hence warning
+    # and fifteen minutes rather than a critical page.
+    - name: etcd-grpc
+      rules:
+        - alert: EtcdGrpcRequestsSlow
+          expr: |
+            histogram_quantile(0.99, sum without(grpc_type) (rate(grpc_server_handling_seconds_bucket{job="etcd", grpc_type="unary", grpc_method!="Defragment"}[5m]))) > 0.15
+            and
+            sum without(grpc_type) (rate(grpc_server_handling_seconds_count{job="etcd", grpc_type="unary", grpc_method!="Defragment"}[5m])) > 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`etcd {{ $labels.grpc_method }} on {{ $labels.instance }} is {{ $value | humanizeDuration }} at the 99th percentile.`}}'
+            description: The requests behind it are the "apply request took too long" lines in that member's etcd log, which name the key range.
+
+    - name: longhorn
+      rules:
+        # One series per robustness, 1 on the volume's current one, which the
+        # state label names (longhorn-manager volume_collector.go). Not a value
+        # 1 to 3: == 2 and == 3 never matched.
+        - alert: LonghornVolumeDegraded
+          expr: longhorn_volume_robustness{state="degraded"} == 1
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Longhorn volume {{ $labels.volume }} is degraded.`}}'
+        - alert: LonghornVolumeFaulted
+          expr: longhorn_volume_robustness{state="faulted"} == 1
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`Longhorn volume {{ $labels.volume }} is faulted, its data is unavailable.`}}'
+        - alert: LonghornNodeNotReady
+          expr: longhorn_node_status{condition="ready"} == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`Longhorn on {{ $labels.node }} is not ready.`}}'
+        - alert: LonghornDiskFilling
+          expr: longhorn_disk_usage_bytes / longhorn_disk_capacity_bytes > 0.8
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Longhorn disk {{ $labels.disk }} on {{ $labels.node }} is {{ $value | humanizePercentage }} full.`}}'
+        # Backups, Longhorn's among them, are in backup-rules.yaml.
+
+    - name: seaweedfs
+      rules:
+        - alert: SeaweedFSComponentDown
+          expr: up{job=~"seaweedfs.*"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`SeaweedFS target {{ $labels.instance }} ({{ $labels.job }}) is down.`}}'
+        # The masters elect one leader through Raft (ADR 24). Every SeaweedFS
+        # server exports the master metrics, filers and volume servers too, so
+        # only job seaweedfs-master counts.
+        - alert: SeaweedFSNoLeader
+          expr: sum(SeaweedFS_master_is_leader{job="seaweedfs-master"}) != 1
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`SeaweedFS has {{ $value }} master leaders instead of one.`}}'
+        # A leadership change flips is_leader on two masters, the old and the
+        # new one. SeaweedFS_master_leader_changes counted each change once per
+        # server that saw it, several times over.
+        - alert: SeaweedFSLeaderFlapping
+          expr: sum(changes(SeaweedFS_master_is_leader{job="seaweedfs-master"}[1h])) / 2 > 3
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The SeaweedFS master leader changed {{ $value | humanize }} times in the last hour.`}}'
+        - alert: SeaweedFSReplicaPlacementMismatch
+          expr: max(sum by (pod) (SeaweedFS_master_replica_placement_mismatch{job="seaweedfs-master"})) > 0
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value }} SeaweedFS volumes do not match their replica placement.`}}'
+        # Each filer holds its own metadata store and follows its peers through a
+        # subscription (ADR 24, ADR 86). The gauge is the last event a
+        # subscription delivered, in nanoseconds, one series per peer. A spread
+        # between them is a filer falling behind, which is how the stores drift
+        # apart, and two entries missing on one filer took a bucket's offsite
+        # copy down for eight days before anything noticed. An idle cluster
+        # leaves every subscription equally old, so this does not depend on
+        # anything being written; the filers' own watermark holds are normal and
+        # deliberately not alerted on.
+        #
+        # The inner max by (pod) is what keeps it honest. clientName carries the
+        # peer's pod address, and a filer never drops the series of a peer that
+        # went away: on 2026-10-19 three series named pod addresses that had not
+        # existed for 1.9 and 9.5 days, so the plain min() froze and the spread
+        # grew by a second per second for as long as nobody restarted a filer.
+        # Per filer the freshest subscription is the one that says whether that
+        # filer still hears its peers.
+        - alert: SeaweedFSFilerSubscriptionLagging
+          expr: |
+            (
+              max(max by (pod) (SeaweedFS_filer_last_send_timestamp_of_subscribe{job=~"seaweedfs.*"}))
+                - min(max by (pod) (SeaweedFS_filer_last_send_timestamp_of_subscribe{job=~"seaweedfs.*"}))
+            ) / 1e9 > 300
+          for: 30m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`SeaweedFS filer subscriptions are {{ $value | humanizeDuration }} apart, so one filer store is drifting from the others.`}}'
+        # The data path rather than the metadata path: a needle a volume server
+        # cannot read is an object that no longer answers, and the backup job
+        # was the only thing that would have said so.
+        - alert: SeaweedFSVolumeReadFailures
+          expr: sum(increase(SeaweedFS_volumeServer_file_read_failures{job=~"seaweedfs.*"}[30m])) > 0
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`SeaweedFS volume servers failed {{ $value | humanize }} reads in the last 30 minutes.`}}'
+        # The nightly comparison of the three filer stores (ADR 86), the
+        # filer-consistency release in seaweedfs. The backup rules do not reach
+        # it: their selector lists the backup namespaces by name. Same shape as
+        # BackupJobFailed in backup-rules.yaml, down to only the newest Job
+        # counting, so a difference that is repaired resolves while the failed
+        # Job is still in the history.
+        - alert: SeaweedFSFilerComparisonFailed
+          expr: |
+            (
+              kube_job_status_start_time{job="kube-state-metrics"}
+                * on (namespace, job_name) group_left (owner_name)
+                  kube_job_owner{job="kube-state-metrics", namespace="seaweedfs", owner_kind="CronJob", owner_name="filer-consistency"}
+                * on (namespace, job_name) group_left ()
+                  (kube_job_failed{job="kube-state-metrics", condition="true"} == 1)
+            )
+            == on (namespace, owner_name) group_left ()
+            max by (namespace, owner_name) (
+              kube_job_status_start_time{job="kube-state-metrics"}
+                * on (namespace, job_name) group_left (owner_name)
+                  kube_job_owner{job="kube-state-metrics", namespace="seaweedfs", owner_kind="CronJob", owner_name="filer-consistency"}
+            )
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The filer comparison failed (Job {{ $labels.job_name }}): two filer stores disagree, or a filer did not answer.`}}'
+            description: The Job's log names the entries. See docs/pitfalls.md in infra, "fs.verify only answers for the filer it reached".
+        # Catches what the rule above cannot: a comparison that never starts, or
+        # whose Jobs are gone. Nightly at 02:00, so 26 hours leave two for a
+        # slow walk, the same margin the backup jobs get. Both names carry the
+        # SeaweedFS prefix so the module's dashboard picks them up with the rest
+        # (helm/seaweedfs.tf, alertname=~"SeaweedFS.*").
+        - alert: SeaweedFSFilerComparisonOverdue
+          expr: |
+            (
+              time() - kube_cronjob_status_last_successful_time{job="kube-state-metrics", namespace="seaweedfs", cronjob="filer-consistency"}
+              or
+              (time() - kube_cronjob_created{job="kube-state-metrics", namespace="seaweedfs", cronjob="filer-consistency"})
+                unless on (namespace, cronjob) kube_cronjob_status_last_successful_time
+            ) > 26 * 3600
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.namespace }}/{{ $labels.cronjob }} has not succeeded for {{ $value | humanizeDuration }}, so the filer stores are unchecked.`}}'
+        - alert: SeaweedFSInvalidNeedles
+          expr: sum(increase(SeaweedFS_volumeServer_file_read_invalid_needles{job=~"seaweedfs.*"}[30m])) > 0
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`SeaweedFS read {{ $value | humanize }} invalid needles in the last 30 minutes, so an object could not be served.`}}'
+
+    # The cert-manager mixin warns 21 days ahead and on a certificate not
+    # ready (ADR 60); this is the critical step it lacks. The chart's
+    # ServiceMonitor does not honour labels, so the certificate's namespace
+    # may arrive as exported_namespace.
+    - name: certificates
+      rules:
+        - alert: CertificateExpiresVerySoon
+          expr: certmanager_certificate_expiration_timestamp_seconds - time() < 7 * 86400
+          for: 1h
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`Certificate {{ or $labels.exported_namespace $labels.namespace }}/{{ $labels.name }} expires in {{ $value | humanizeDuration }}; renewal is failing.`}}'
+
+    - name: postgres
+      rules:
+        - alert: PostgresInstanceDown
+          expr: cnpg_collector_up == 0
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`PostgreSQL instance {{ $labels.pod }} in {{ $labels.namespace }} is down.`}}'
+        - alert: PostgresReplicationLagging
+          expr: cnpg_pg_replication_lag > 300
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`PostgreSQL standby {{ $labels.pod }} in {{ $labels.namespace }} is {{ $value | humanizeDuration }} behind.`}}'
+        # From CloudNativePG's sample rules at the operator's release
+        # (docs/src/samples/monitoring/prometheusrule.yaml, ADR 60), a manifest
+        # rather than a rule file, so copied. Its replication lag and archive
+        # alerts are left out: the rule above and backup-rules.yaml have them.
+        - alert: PostgresLongRunningTransaction
+          expr: cnpg_backends_max_tx_duration_seconds > 300
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`A transaction on {{ $labels.pod }} in {{ $labels.namespace }} has been running for {{ $value | humanizeDuration }}.`}}'
+        # A count of backends waiting on a lock, not a duration; the sample's
+        # 300 exceeds max_connections and could never fire.
+        - alert: PostgresBackendsWaiting
+          expr: cnpg_backends_waiting_total > 5
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value }} backends on {{ $labels.pod }} in {{ $labels.namespace }} have waited on locks for five minutes.`}}'
+        - alert: PostgresXidAge
+          expr: cnpg_pg_database_xid_age > 300000000
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Database {{ $labels.datname }} on {{ $labels.pod }} is {{ $value | humanize }} transactions past its frozen XID; vacuum is not keeping up.`}}'
+        - alert: PostgresDeadlocks
+          expr: increase(cnpg_pg_stat_database_deadlocks[1h]) > 10
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $value | humanize }} deadlocks in the last hour in {{ $labels.datname }} on {{ $labels.pod }}.`}}'
+        - alert: PostgresReplicaNotReplicating
+          expr: cnpg_pg_replication_in_recovery > cnpg_pg_replication_is_wal_receiver_up
+          for: 5m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`Standby {{ $labels.pod }} in {{ $labels.namespace }} has no WAL receiver.`}}'
+
+    - name: monitoring
+      rules:
+        # One instance down is what the pair is for; this says it is time to
+        # look, not that anything is lost yet.
+        - alert: MonitoringBackendDown
+          expr: up{job=~"vmsingle-.*|vlsingle-.*|vtsingle-.*"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`{{ $labels.job }} is down; the other instance of its pair serves alone.`}}'
+        - alert: CollectorExportFailing
+          expr: sum by (job, exporter) (rate({__name__=~"otelcol_exporter_send_failed_.*"}[5m])) > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Collector {{ $labels.job }} fails to export through {{ $labels.exporter }}.`}}'
+        - alert: CollectorQueueFilling
+          expr: otelcol_exporter_queue_size / otelcol_exporter_queue_capacity > 0.5
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The queue of {{ $labels.exporter }} in {{ $labels.job }} is {{ $value | humanizePercentage }} full; its backend is not taking data.`}}'

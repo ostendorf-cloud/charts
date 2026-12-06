@@ -1,0 +1,24 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One VMRule per mixin file. The rules pass through as values, so their own
+{{ $labels }} templates reach vmalert untouched.
+*/ -}}
+{{- range $name, $groups := .Values.mixins }}
+{{- if not $groups }}
+{{- fail (printf "mixins.%s has no groups; vmalert refuses an empty rule file" $name) }}
+{{- end }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: mixin-{{ $name }}
+  labels:
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    {{- toYaml $groups | nindent 4 }}
+{{- end }}
