@@ -135,6 +135,8 @@ template that a chart copies, like the `networkPolicy` values.
   A chart copies it and swaps in its own name, label and selector helpers.
 - The reference metrics Service is `test-charts/ostendorf-netpol/templates/service-metrics.yaml`. A chart copies it too.
 - The NetworkPolicy must also admit the scraper: call `scraperRule` for the metrics port.
+- A govue app gets the Services, the probes and the labels of this contract from
+  [`ostendorf-govue`](../ostendorf-govue/README.md).
 
 ## Adopt it in a chart
 
