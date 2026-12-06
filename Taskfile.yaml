@@ -178,7 +178,7 @@ tasks:
   # CI only: not part of "check", because it needs a container engine for kind. The cluster is
   # deleted on every exit, see scripts/test-chart-install.sh.
   test:chart-install:
-    desc: Install every test chart into a kind cluster and check the NetworkPolicy of each release
+    desc: Install every test chart into a kind cluster and check the NetworkPolicy of each release that has one
     cmds:
       - scripts/test-chart-install.sh
 
