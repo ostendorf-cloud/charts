@@ -1,0 +1,29 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Every protected route points at oauth2-proxy in this namespace twice: its
+/oauth2/ paths as a backend, and every other request's ExternalAuth check.
+Cilium honours a cross namespace reference only with this grant, and answers
+500 for the whole route without it (ADR 52). Exactly the namespaces of routes
+with auth, and only this Service.
+*/ -}}
+{{- if .Values.routeNamespaces }}
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  name: {{ required "service is required" .Values.service }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  from:
+    {{- range $namespace := .Values.routeNamespaces | uniq | sortAlpha }}
+    - group: gateway.networking.k8s.io
+      kind: HTTPRoute
+      namespace: {{ $namespace | quote }}
+    {{- end }}
+  to:
+    - group: ""
+      kind: Service
+      name: {{ .Values.service | quote }}
+{{- end }}

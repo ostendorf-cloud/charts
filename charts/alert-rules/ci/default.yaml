@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One mixin file with one group, next to the cluster's own rules.
+mixins:
+  demo:
+    - name: demo
+      rules:
+        - alert: DemoDown
+          expr: up == 0
+          for: 5m

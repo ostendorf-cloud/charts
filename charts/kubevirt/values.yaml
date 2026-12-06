@@ -1,0 +1,53 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# LiveMigration needs shared storage, which Longhorn provides.
+# NetworkBindingPlugins is what lets a VM use a Multus attachment.
+# HostDevices allows passing USB and PCI devices from a node into a VM. Still
+# alpha in KubeVirt 1.9, so it is not on by default.
+featureGates:
+  - LiveMigration
+  - NetworkBindingPlugins
+  - HostDevices
+
+# All three nodes are control plane, so there is no separate pool to move VMs
+# onto during an operator update. Live migration between the three is the only
+# way to update without stopping them.
+workloadUpdateMethods:
+  - LiveMigrate
+
+# Prefixes of the host device resources, one per bus: <prefix>/<name> on the
+# node the device is in.
+usbResourcePrefix: usb-device.ostendorf.systems
+pciResourcePrefix: pcie-device.ostendorf.systems
+
+# Where virt-operator creates its ServiceMonitor, and the ServiceAccount in
+# that namespace it lets discover the kubevirt Services: the metrics
+# collector's Target Allocator (ADR 48). The operator creates the monitor and
+# its PrometheusRule once their CRDs exist. Empty leaves both fields out, and
+# KubeVirt falls back to openshift-monitoring.
+#
+# The monitor is only generated if the ServiceAccount exists when virt-operator
+# builds its install strategy, which it caches per spec. serviceMonitorNamespace
+# is where the ServiceMonitor goes; setting it also changed the spec once in
+# milestone 06, so a strategy cached before the account existed was replaced.
+monitorNamespace: ""
+monitorAccount: ""
+serviceMonitorNamespace: ""
+
+# USB devices VMs may request, keyed by name.
+#
+# usbHostDevices:
+#   conbee:
+#     vendor: "1cf1"
+#     product: "0030"
+usbHostDevices: {}
+
+# PCI devices VMs may request, keyed by name. Only devices bound to vfio-pci on
+# their node are advertised.
+#
+# pciHostDevices:
+#   hba:
+#     vendor: "1b21"
+#     device: "1164"
+pciHostDevices: {}

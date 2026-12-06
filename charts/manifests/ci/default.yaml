@@ -1,0 +1,19 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Two complete objects as strings, one with a large integer that must stay one.
+manifests:
+  - |
+    apiVersion: v1
+    kind: ConfigMap
+    metadata:
+      name: demo
+      namespace: default
+    data:
+      key: value
+  - |
+    apiVersion: scheduling.k8s.io/v1
+    kind: PriorityClass
+    metadata:
+      name: demo
+    value: 1000000000

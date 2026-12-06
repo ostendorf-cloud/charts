@@ -1,0 +1,38 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One certificate per hostname, not a wildcard and not one with several names: a
+leaked key only exposes one name, and each certificate's lifecycle follows its
+hostname, so a name added or removed never reissues another.
+
+Independent of which Gateway the hostname's listener sits on (ADR 39), so
+publishing a name does not reissue its certificate.
+
+In the Gateways' namespace, so the listeners reference them without a
+ReferenceGrant. Cilium syncs them into its own namespace for Envoy.
+*/ -}}
+{{- range $name, $route := .Values.routes }}
+{{- range $hostname := $route.hostnames }}
+---
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $hostname.name | replace "." "-" }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    ostendorf.systems/route: {{ $name | quote }}
+spec:
+  secretName: {{ $hostname.name | replace "." "-" }}-tls
+  dnsNames:
+    - {{ $hostname.name | quote }}
+  issuerRef:
+    kind: ClusterIssuer
+    name: {{ required "issuer is required" $.Values.issuer }}
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+{{- end }}
+{{- end }}

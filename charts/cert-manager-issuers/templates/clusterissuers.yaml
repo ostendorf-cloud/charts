@@ -1,0 +1,33 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Production and staging share everything but the ACME server. Staging has no
+rate limits and issues untrusted certificates, for trying a new name first.
+*/ -}}
+{{- if not .Values.dnsZones }}
+{{- fail "dnsZones is required: without a zone the issuers solve no challenge" }}
+{{- end }}
+{{- $issuers := dict "letsencrypt" "https://acme-v02.api.letsencrypt.org/directory" "letsencrypt-staging" "https://acme-staging-v02.api.letsencrypt.org/directory" }}
+{{- range $name := keys $issuers | sortAlpha }}
+---
+apiVersion: cert-manager.io/v1
+kind: ClusterIssuer
+metadata:
+  name: {{ $name }}
+spec:
+  acme:
+    server: {{ index $issuers $name }}
+    privateKeySecretRef:
+      name: {{ $name }}-account
+    solvers:
+      - dns01:
+          cloudflare:
+            apiTokenSecretRef:
+              name: cloudflare-api-token
+              key: api-token
+        selector:
+          dnsZones:
+            {{- toYaml $.Values.dnsZones | nindent 12 }}
+{{- end }}

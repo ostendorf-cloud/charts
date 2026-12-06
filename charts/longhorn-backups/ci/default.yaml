@@ -1,0 +1,16 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The bucket endpoint, the path of the key in OpenBao and one job. No key.
+target:
+  endpoint: https://fsn1.your-objectstorage.com
+  store: openbao-apps
+  key: longhorn/backup-target
+jobs:
+  daily-backup:
+    task: backup
+    cron: "0 2 * * *"
+    retain: 14
+    concurrency: 2
+    groups:
+      - default

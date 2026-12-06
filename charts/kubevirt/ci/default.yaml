@@ -1,0 +1,15 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Metrics wiring and one USB and one PCI host device.
+monitorNamespace: monitoring
+monitorAccount: otel-targetallocator
+serviceMonitorNamespace: monitoring
+usbHostDevices:
+  conbee:
+    vendor: "1cf1"
+    product: "0030"
+pciHostDevices:
+  hba:
+    vendor: "1b21"
+    device: "1164"

@@ -1,0 +1,40 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+cert-manager cannot read a file from the agent injector: a ClusterIssuer names
+a Secret and a key in it. So External Secrets keeps that Secret in step with
+OpenBao (ADR 42), and nothing here ever holds the token.
+
+The Secret lands in cert-manager's cluster resource namespace, which is the
+namespace cert-manager is installed in, and this release shares it.
+
+Until the openbao module exists and the path holds a token, this object stays
+NotReady, the Secret does not exist and no certificate is issued. That is the
+rebuild order, not a failure.
+*/ -}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: cloudflare-api-token
+  namespace: {{ .Release.Namespace }}
+spec:
+  refreshInterval: {{ required "cloudflareToken.refreshInterval is required" .Values.cloudflareToken.refreshInterval | quote }}
+
+  secretStoreRef:
+    name: {{ required "cloudflareToken.store is required" .Values.cloudflareToken.store | quote }}
+    kind: ClusterSecretStore
+
+  target:
+    name: cloudflare-api-token
+    # Owner, so the Secret goes when this object does and no orphan with a live
+    # token is left behind in the namespace.
+    creationPolicy: Owner
+
+  data:
+    # api-token is the key the ClusterIssuers reference.
+    - secretKey: api-token
+      remoteRef:
+        key: {{ required "cloudflareToken.key is required" .Values.cloudflareToken.key | quote }}
+        property: {{ required "cloudflareToken.property is required" .Values.cloudflareToken.property | quote }}

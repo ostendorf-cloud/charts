@@ -1,0 +1,99 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The instance (ADR 46). The operator makes a StatefulSet of it, labels the
+master pod role=master and points the Service <name> at it; after a failover
+it relabels the promoted replica. Its own NetworkPolicy lets only pods of this
+namespace reach 6379, which is why the instance lives next to its application.
+*/ -}}
+{{- $replicas := int .Values.replicas }}
+{{- if lt $replicas 1 }}
+{{- fail "replicas must be at least 1" }}
+{{- end }}
+{{- $threads := int .Values.threads }}
+{{- if lt $threads 1 }}
+{{- fail "threads must be at least 1" }}
+{{- end }}
+apiVersion: dragonflydb.io/v1alpha1
+kind: Dragonfly
+metadata:
+  name: {{ required "name is required" .Values.name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  replicas: {{ $replicas }}
+  image: {{ required "image is required" .Values.image | quote }}
+  imagePullPolicy: IfNotPresent
+
+  args:
+    - "--proactor_threads={{ $threads }}"
+    {{- /* Upstream's default is dump-{timestamp}, which never overwrites, and
+    Dragonfly prunes nothing: the hourly cron filled open-archiver's 1Gi volume
+    in five days and snapshots then stopped silently (docs/pitfalls.md). A fixed
+    name keeps one current snapshot and usage flat at the dataset size. */}}
+    - "--dbfilename=dump"
+{{- range .Values.args }}
+    - {{ . | quote }}
+{{- end }}
+
+  authentication:
+    passwordFromSecret:
+      name: {{ .Values.name }}-password
+      key: password
+
+  resources:
+    requests:
+      cpu: {{ required "cpu is required" .Values.cpu | quote }}
+      memory: {{ required "memory is required" .Values.memory | quote }}
+    limits:
+      memory: {{ .Values.memory | quote }}
+
+  # One pod per node: each is bound to its node by a longhorn-local volume, so
+  # two on one node would go down together.
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app: {{ .Values.name }}
+              app.kubernetes.io/name: dragonfly
+
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: {{ int .Values.tolerationSeconds }}
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: {{ int .Values.tolerationSeconds }}
+
+  # The image starts as root and drops to dfly (999) itself. Setting the user
+  # here instead meets restricted; fsGroup is written out because a pod
+  # security context replaces the operator's own default of fsGroup 999.
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 999
+    runAsGroup: 999
+    fsGroup: 999
+    seccompProfile:
+      type: RuntimeDefault
+
+  containerSecurityContext:
+    allowPrivilegeEscalation: false
+    capabilities:
+      drop:
+        - ALL
+
+  snapshot:
+    cron: {{ required "snapshot.cron is required" .Values.snapshot.cron | quote }}
+    enableOnMasterOnly: true
+    persistentVolumeClaimSpec:
+      accessModes:
+        - ReadWriteOnce
+      storageClassName: {{ required "snapshot.storageClass is required" .Values.snapshot.storageClass | quote }}
+      resources:
+        requests:
+          storage: {{ required "snapshot.size is required" .Values.snapshot.size | quote }}

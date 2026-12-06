@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: manifests
+description: >-
+  Installs pinned upstream manifests as a Helm release, for components that
+  publish no usable chart and for CRD bundles. OpenTofu fetches, splits and
+  patches the manifests and passes them in through values.
+type: application
+version: 0.1.0

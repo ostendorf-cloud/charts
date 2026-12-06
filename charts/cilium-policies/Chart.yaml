@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: cilium-policies
+description: >-
+  Cluster wide Cilium network policies that change no verdict, today the DNS
+  visibility policy that sends every pod's DNS through the agent's DNS proxy so
+  Hubble sees it (ADR 50).
+type: application
+version: 0.1.0

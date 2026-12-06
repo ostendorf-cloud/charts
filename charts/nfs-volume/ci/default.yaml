@@ -1,0 +1,7 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# A documentation address, an export path and a capacity.
+server: 192.0.2.20
+path: /mnt/tank/media
+size: 10Ti

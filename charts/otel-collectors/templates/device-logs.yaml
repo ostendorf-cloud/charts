@@ -1,0 +1,42 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Syslog from the devices outside the cluster into the gateway (ADR 72), on a
+fixed address the devices' logging settings name, one UDP port per device.
+IPv4 only.
+
+externalTrafficPolicy Cluster: the sender's address does not matter, the port
+names the device, and every node can take the lines, so the address stays
+reachable while one gateway pod is down.
+*/ -}}
+{{- $logs := .Values.gateway.deviceLogs }}
+{{- if $logs.devices }}
+apiVersion: v1
+kind: Service
+metadata:
+  name: device-logs
+  namespace: {{ .Release.Namespace }}
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+  annotations:
+    lbipam.cilium.io/ips: {{ required "gateway.deviceLogs.loadBalancerIP is required, the devices send to it" $logs.loadBalancerIP | quote }}
+spec:
+  type: LoadBalancer
+  ipFamilyPolicy: SingleStack
+  ipFamilies:
+    - IPv4
+  externalTrafficPolicy: Cluster
+  selector:
+    app.kubernetes.io/component: opentelemetry-collector
+    app.kubernetes.io/instance: {{ .Release.Namespace }}.gateway
+  ports:
+    {{- /* Port names are at most 15 characters; device names are longer. */}}
+    {{- range $name, $device := $logs.devices }}
+    - name: {{ printf "syslog-%d" (int $device.port) }}
+      port: {{ int $device.port }}
+      targetPort: {{ int $device.port }}
+      protocol: UDP
+    {{- end }}
+{{- end }}

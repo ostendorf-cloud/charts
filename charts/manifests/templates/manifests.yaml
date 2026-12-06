@@ -1,0 +1,14 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Every manifest is already a complete object rendered by OpenTofu, so the chart
+only emits it. Helm then owns the objects, removes them when they disappear
+from the list, and orders installation by kind: Namespace and CRDs first,
+RBAC next, workloads last.
+*/ -}}
+{{- range .Values.manifests }}
+---
+{{ . }}
+{{- end }}

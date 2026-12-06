@@ -1,0 +1,84 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One vmauth per signal in front of its pair, the Service Grafana queries and the
+hostnames victoriametrics., victorialogs. and victoriatraces.ostendorf.systems
+point at (ADR 47). No login until Keycloak, hence the unauthorized access spec.
+
+Two routes, first match wins:
+
+- OTLP writes go to the gateway collector's external receiver, which writes to
+  both instances. drop_src_path_prefix_parts turns the backend's own OTLP path
+  into the collector's /v1/<signal>.
+- Everything else goes to a, and to b while a does not answer. That includes
+  each backend's native write and delete APIs, which therefore reach one
+  instance only: write through OTLP.
+
+The pair is two static URLs of the operator's Services rather than a crd
+reference: a crd targetRef names exactly one object, and first_available needs
+both in one route.
+*/ -}}
+{{- $gateway := printf "http://%s:%d" (required "gateway.host is required" .Values.gateway.host) (int .Values.gateway.externalPort) }}
+{{- $signals := list
+  (dict "name" "metrics" "service" "vmsingle" "port" 8428 "otlp" "/opentelemetry/.*" "drop" 1)
+  (dict "name" "logs" "service" "vlsingle" "port" 9428 "otlp" "/insert/opentelemetry/.*" "drop" 2)
+  (dict "name" "traces" "service" "vtsingle" "port" 10428 "otlp" "/insert/opentelemetry/.*" "drop" 2)
+}}
+{{- range $signal := $signals }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAuth
+metadata:
+  name: {{ $signal.name }}
+  labels:
+    {{- include "victoria-stack.labels" $ | nindent 4 }}
+spec:
+  image:
+    {{- include "victoria-stack.image" $.Values.images.vmauth | nindent 4 }}
+  replicaCount: {{ int $.Values.authReplicas }}
+  selectAllByDefault: false
+  unauthorizedUserAccessSpec:
+    targetRefs:
+      - paths:
+          - {{ $signal.otlp | quote }}
+        static:
+          url: {{ $gateway | quote }}
+        drop_src_path_prefix_parts: {{ $signal.drop }}
+      - paths:
+          - "/.*"
+        static:
+          urls:
+{{- range $instance := list "a" "b" }}
+            - {{ printf "http://%s-%s-%s.%s.svc:%d" $signal.service $signal.name $instance $.Release.Namespace (int $signal.port) | quote }}
+{{- end }}
+        load_balancing_policy: first_available
+        retry_status_codes: [502, 503, 504]
+{{- if eq $signal.name "metrics" }}
+  # Headlamp's Prometheus plugin finds its backend by this label. useAsDefault
+  # puts it on the operator's own Service instead of creating a second one.
+  serviceSpec:
+    useAsDefault: true
+    metadata:
+      labels:
+        headlamp-prometheus: "true"
+    spec: {}
+{{- end }}
+  podMetadata:
+    labels:
+      monitoring.ostendorf.systems/vmauth: {{ $signal.name }}
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              monitoring.ostendorf.systems/vmauth: {{ $signal.name }}
+  resources:
+    requests:
+      cpu: 20m
+      memory: 32Mi
+    limits:
+      memory: 256Mi
+{{- end }}

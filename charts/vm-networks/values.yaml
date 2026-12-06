@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# VLAN IDs exposed to VMs. Each needs a bridge named br<vlan> on the node,
+# which the talos module creates for every entry in its vm_vlans.
+#
+# vlans: [1020, 1021, 1030]
+vlans: []

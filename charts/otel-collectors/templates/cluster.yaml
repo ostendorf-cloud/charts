@@ -1,0 +1,118 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Cluster wide telemetry that a second replica would report twice (ADR 48):
+k8s_cluster, the semantic convention metrics of workloads and nodes, and the
+Kubernetes events as logs. One replica, rescheduled within a minute of its
+node going away: a gap in events and cluster metrics, nothing else.
+*/ -}}
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: cluster
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+spec:
+  mode: deployment
+  replicas: 1
+  image: {{ include "otel-collectors.image" . | quote }}
+  serviceAccount: otel-cluster
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  tolerations:
+    - key: node.kubernetes.io/not-ready
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+    - key: node.kubernetes.io/unreachable
+      operator: Exists
+      effect: NoExecute
+      tolerationSeconds: 30
+  observability:
+    metrics:
+      enableMetrics: true
+  resources:
+    requests:
+      cpu: 20m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+
+    receivers:
+      k8s_cluster:
+        auth_type: serviceAccount
+        collection_interval: 30s
+        node_conditions_to_report: [Ready, MemoryPressure, DiskPressure, PIDPressure]
+        allocatable_types_to_report: [cpu, memory, ephemeral-storage]
+
+      k8s_objects:
+        auth_type: serviceAccount
+        objects:
+          - name: events
+            group: events.k8s.io
+            mode: watch
+
+    processors:
+      memory_limiter:
+        {{- include "otel-collectors.memoryLimiter" . | nindent 8 }}
+
+      # An event names its object in the body; the object's namespace and
+      # kind become the semantic convention attributes, so events are found
+      # next to the logs of the same namespace.
+      transform/events:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - set(resource.attributes["service.name"], "kubernetes-events")
+              - set(resource.attributes["k8s.namespace.name"], body["object"]["regarding"]["namespace"]) where body["object"]["regarding"]["namespace"] != nil
+              - set(attributes["k8s.object.kind"], body["object"]["regarding"]["kind"]) where body["object"]["regarding"]["kind"] != nil
+              - set(attributes["k8s.object.name"], body["object"]["regarding"]["name"]) where body["object"]["regarding"]["name"] != nil
+              - set(attributes["k8s.event.reason"], body["object"]["reason"]) where body["object"]["reason"] != nil
+
+      resource/cluster:
+        attributes:
+          - key: k8s.cluster.name
+            value: {{ required "clusterName is required" .Values.clusterName | quote }}
+            action: upsert
+
+    exporters:
+      otlp_grpc:
+        endpoint: {{ include "otel-collectors.internalEndpoint" . }}
+        balancer_name: round_robin
+        tls:
+          insecure: true
+        sending_queue:
+          enabled: true
+          batch:
+            {{- include "otel-collectors.batch" . | nindent 12 }}
+        retry_on_failure:
+          enabled: true
+
+    service:
+      extensions: [health_check]
+      telemetry:
+        {{- include "otel-collectors.telemetry" . | nindent 8 }}
+      pipelines:
+        metrics:
+          receivers: [k8s_cluster]
+          processors: [memory_limiter, resource/cluster]
+          exporters: [otlp_grpc]
+        logs:
+          receivers: [k8s_objects]
+          processors: [memory_limiter, transform/events, resource/cluster]
+          exporters: [otlp_grpc]

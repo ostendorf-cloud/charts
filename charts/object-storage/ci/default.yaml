@@ -1,0 +1,7 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Placeholders for the admin identity, never a real key.
+admin:
+  accessKey: ci-placeholder-access
+  secretKey: ci-placeholder-secret

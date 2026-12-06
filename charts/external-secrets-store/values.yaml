@@ -1,0 +1,37 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The ClusterSecretStores every ExternalSecret in the cluster reads OpenBao
+# through (ADR 42). Cluster scoped on purpose: a SecretStore per namespace would
+# repeat the same address and role in cert-manager, longhorn, backup and
+# openbao.
+#
+# One store per kv v2 mount, keyed by the store's name. External Secrets' vault
+# provider takes the mount as spec.provider.vault.path and cannot be left
+# without one (external-secrets#3980), so two mounts are two stores.
+
+# What each store is called and which mount it reads. The name is what an
+# ExternalSecret references, so it is a DNS name, not the mount path.
+#
+# stores:
+#   openbao-cloudflare:
+#     mount: cloudflare.com/api-tokens
+stores: {}
+
+# The OpenBao API, in cluster and plain HTTP. The active Service, so requests
+# always reach the unsealed leader; a standby would only forward them, and while
+# the cluster is sealed it answers nothing at all.
+server: ""
+
+# How External Secrets logs in: the Kubernetes auth method at authPath with this
+# role, as its own ServiceAccount. Both are created by the openbao module, and
+# until they exist every ExternalSecret stays NotReady with a login error. The
+# path is named after the cluster, so it is passed in rather than defaulted here.
+authPath: ""
+role: external-secrets
+
+serviceAccount:
+  name: external-secrets
+  namespace: external-secrets
+
+chartChecksum: ""

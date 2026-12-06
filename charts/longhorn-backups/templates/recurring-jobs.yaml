@@ -1,0 +1,40 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Longhorn's own scheduler, one RecurringJob per schedule (ADR 40). A volume runs
+every job whose group it is in; "default" is the group a volume joins unless
+its StorageClass names another through recurringJobSelector, which is how the
+longhorn-local volumes of SeaweedFS stay out of the backups.
+
+retain is per volume and per job, so a daily job with retain 14 keeps fourteen
+days of that volume and deletes the fifteenth itself. That is why the bucket
+must not have object lock.
+
+In Longhorn's namespace: longhorn-manager only watches RecurringJobs there.
+*/ -}}
+{{- if not .Values.jobs }}
+{{- fail "jobs is required: without one nothing is ever backed up" }}
+{{- end }}
+{{- range $name, $job := .Values.jobs }}
+---
+apiVersion: longhorn.io/v1beta2
+kind: RecurringJob
+metadata:
+  name: {{ $name }}
+  namespace: {{ $.Release.Namespace }}
+spec:
+  name: {{ $name }}
+  task: {{ required (printf "jobs.%s.task is required" $name) $job.task | quote }}
+  cron: {{ required (printf "jobs.%s.cron is required" $name) $job.cron | quote }}
+  retain: {{ required (printf "jobs.%s.retain is required" $name) $job.retain | int }}
+  concurrency: {{ required (printf "jobs.%s.concurrency is required" $name) $job.concurrency | int }}
+  {{- if not $job.groups }}
+  {{- fail (printf "jobs.%s needs at least one group, a job in none runs on no volume" $name) }}
+  {{- end }}
+  groups:
+    {{- range $group := $job.groups }}
+    - {{ $group | quote }}
+    {{- end }}
+{{- end }}

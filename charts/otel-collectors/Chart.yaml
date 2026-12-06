@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: otel-collectors
+description: >-
+  The OpenTelemetry Collectors node, metrics, cluster and gateway, in semantic
+  conventions, writing to both instances of each backend (ADR 48)
+type: application
+version: 0.1.0

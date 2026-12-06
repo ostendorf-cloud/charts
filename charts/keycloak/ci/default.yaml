@@ -1,0 +1,13 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Two names, the CloudNativePG cluster and the path of the bootstrap account in OpenBao.
+hostname: https://login.ostendorf.systems
+admin: https://login-admin.ostendorf.cloud
+database:
+  host: keycloak-rw.keycloak.svc
+  name: keycloak
+  secret: keycloak-db-app
+bootstrap:
+  store: openbao-apps
+  key: keycloak/bootstrap

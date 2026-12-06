@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Two stores, one per kv v2 mount, and the login of External Secrets.
+stores:
+  openbao-apps:
+    mount: apps
+  openbao-cloudflare:
+    mount: cloudflare.com/api-tokens
+server: http://openbao-active.openbao.svc:8200
+authPath: kubernetes-demo

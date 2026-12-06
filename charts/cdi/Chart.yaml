@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: cdi
+description: >-
+  The CDI resource the cdi-operator watches for. Installing it makes the
+  operator deploy the Containerized Data Importer, which imports disk images
+  into PVCs for KubeVirt VMs.
+type: application
+version: 0.1.0

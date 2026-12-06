@@ -1,0 +1,40 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The S3 endpoint consumers use, s3.<namespace>.svc, and the backend of the
+shared Gateway's route for tofu. Envoy behind the Gateway balances across the
+endpoints itself, so the affinity below only applies to in-cluster clients.
+
+ClientIP session affinity keeps a client on one filer (ADR 24): each filer has
+its own metadata store, synced to the others asynchronously, so a multipart
+upload whose parts landed on one filer could be completed on another that has
+not seen them yet. The chart's own seaweedfs-s3 Service has no such setting.
+
+The selector is the one the chart puts on its filer pods.
+*/ -}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: {{ required "service.name is required" .Values.service.name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  type: ClusterIP
+  sessionAffinity: ClientIP
+  sessionAffinityConfig:
+    clientIP:
+      # Three hours, longer than any multipart upload of a compactor block.
+      timeoutSeconds: 10800
+  selector:
+    app.kubernetes.io/name: seaweedfs
+    app.kubernetes.io/instance: {{ required "service.seaweedfsRelease is required" .Values.service.seaweedfsRelease }}
+    app.kubernetes.io/component: filer
+  ports:
+    - name: s3
+      port: {{ .Values.service.port | int }}
+      targetPort: {{ .Values.service.port | int }}
+      protocol: TCP

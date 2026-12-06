@@ -22,3 +22,103 @@ components:
     files:
       - path: charts/http-route/Chart.yaml
         updater: helm
+  alert-rules:
+    path: charts/alert-rules
+    files:
+      - path: charts/alert-rules/Chart.yaml
+        updater: helm
+  cdi:
+    path: charts/cdi
+    files:
+      - path: charts/cdi/Chart.yaml
+        updater: helm
+  cert-manager-issuers:
+    path: charts/cert-manager-issuers
+    files:
+      - path: charts/cert-manager-issuers/Chart.yaml
+        updater: helm
+  cilium-bgp:
+    path: charts/cilium-bgp
+    files:
+      - path: charts/cilium-bgp/Chart.yaml
+        updater: helm
+  cilium-policies:
+    path: charts/cilium-policies
+    files:
+      - path: charts/cilium-policies/Chart.yaml
+        updater: helm
+  dragonfly-instance:
+    path: charts/dragonfly-instance
+    files:
+      - path: charts/dragonfly-instance/Chart.yaml
+        updater: helm
+  external-secrets-store:
+    path: charts/external-secrets-store
+    files:
+      - path: charts/external-secrets-store/Chart.yaml
+        updater: helm
+  gateway:
+    path: charts/gateway
+    files:
+      - path: charts/gateway/Chart.yaml
+        updater: helm
+  grafana-config:
+    path: charts/grafana-config
+    files:
+      - path: charts/grafana-config/Chart.yaml
+        updater: helm
+  keycloak:
+    path: charts/keycloak
+    files:
+      - path: charts/keycloak/Chart.yaml
+        updater: helm
+  kubevirt:
+    path: charts/kubevirt
+    files:
+      - path: charts/kubevirt/Chart.yaml
+        updater: helm
+  longhorn-backups:
+    path: charts/longhorn-backups
+    files:
+      - path: charts/longhorn-backups/Chart.yaml
+        updater: helm
+  manifests:
+    path: charts/manifests
+    files:
+      - path: charts/manifests/Chart.yaml
+        updater: helm
+  nfs-volume:
+    path: charts/nfs-volume
+    files:
+      - path: charts/nfs-volume/Chart.yaml
+        updater: helm
+  oauth2-proxy-config:
+    path: charts/oauth2-proxy-config
+    files:
+      - path: charts/oauth2-proxy-config/Chart.yaml
+        updater: helm
+  object-storage:
+    path: charts/object-storage
+    files:
+      - path: charts/object-storage/Chart.yaml
+        updater: helm
+  openbao-secret:
+    path: charts/openbao-secret
+    files:
+      - path: charts/openbao-secret/Chart.yaml
+        updater: helm
+  otel-collectors:
+    path: charts/otel-collectors
+    files:
+      - path: charts/otel-collectors/Chart.yaml
+        updater: helm
+  victoria-stack:
+    path: charts/victoria-stack
+    files:
+      - path: charts/victoria-stack/Chart.yaml
+        updater: helm
+  vm-networks:
+    path: charts/vm-networks
+    files:
+      - path: charts/vm-networks/Chart.yaml
+        updater: helm

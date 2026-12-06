@@ -1,0 +1,61 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- with .Values.dnsVisibility }}
+{{- if .enabled }}
+{{- $server := required "dnsVisibility.server.namespace is required" .server.namespace }}
+{{- if not .server.labels }}
+{{- fail "dnsVisibility.server.labels is required, or every pod in the namespace counts as the DNS server" }}
+{{- end }}
+{{- $excluded := uniq (append (.excludedNamespaces | default list) $server) }}
+# Redirects every pod's DNS to the cluster DNS server through the agent's DNS
+# proxy, so Hubble sees it (ADR 50). Changes no verdict:
+# - enableDefaultDeny off in both directions, so a pod this is the first policy
+#   for stays allow all, and the rule is ignored when Cilium decides a pod's
+#   default mode.
+# - matchPattern "*" is the L7 allow all. enableDefaultDeny does not apply to L7
+#   rules: a narrower pattern would refuse every other name.
+# - No ingress section, and no allow all egress rule: an L3 allow all would
+#   also widen every egress policy another release writes for a pod.
+# Host network pods are no endpoints and are never selected.
+# - Exists keeps it to pods. NotIn alone also matches identities without a
+#   namespace, reserved:ingress among them: every Gateway request then depended
+#   on L7 policy reaching Envoy, and when node-1's agent fell behind on proxy
+#   updates in milestone 09 its Gateway answered 403 "Access denied".
+apiVersion: cilium.io/v2
+kind: CiliumClusterwideNetworkPolicy
+metadata:
+  name: dns-visibility
+spec:
+  endpointSelector:
+    matchExpressions:
+      - key: io.kubernetes.pod.namespace
+        operator: Exists
+      - key: io.kubernetes.pod.namespace
+        operator: NotIn
+        values:
+          {{- range $excluded }}
+          - {{ . | quote }}
+          {{- end }}
+  enableDefaultDeny:
+    egress: false
+    ingress: false
+  egress:
+    - toEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: {{ $server | quote }}
+            {{- range $key, $value := .server.labels }}
+            {{ $key }}: {{ $value | quote }}
+            {{- end }}
+      toPorts:
+        - ports:
+            - port: "53"
+              protocol: UDP
+            - port: "53"
+              protocol: TCP
+          rules:
+            dns:
+              - matchPattern: "*"
+{{- end }}
+{{- end }}

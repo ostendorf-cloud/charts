@@ -1,0 +1,16 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Rules for vmalert (ADR 49).
+#
+# mixins maps a name to the rule groups of one upstream file, as Prometheus
+# writes them: [{name, rules: [...]}]: the monitoring mixins and the Victoria
+# projects' rule files (ADR 60). Fetched and filtered by the helm module
+# (dropped alerts removed, job selectors rewritten); each entry becomes one
+# VMRule.
+mixins: {}
+
+# The cluster's own rules for what nothing upstream covers are templates of
+# this chart, one file per area in templates/.
+
+chartChecksum: ""

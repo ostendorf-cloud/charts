@@ -1,0 +1,108 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Two single node instances per signal, a and b (ADR 47). The operator runs each
+as a Deployment with its own claim; the collector's gateway writes every sample,
+line and span to both.
+
+Kept on release removal: the operator deletes an instance's claim with it, and
+90 days of metrics should not go with a removed values entry.
+*/ -}}
+{{- $metrics := .Values.signals.metrics }}
+{{- $logs := .Values.signals.logs }}
+{{- $traces := .Values.signals.traces }}
+{{- range $instance := list "a" "b" }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMSingle
+metadata:
+  name: metrics-{{ $instance }}
+  labels:
+    {{- include "victoria-stack.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  image:
+    {{- include "victoria-stack.image" $.Values.images.metrics | nindent 4 }}
+  retentionPeriod: {{ required "signals.metrics.retention is required" $metrics.retention | quote }}
+  removePvcAfterDelete: false
+  storage:
+    {{- include "victoria-stack.storage" (dict "storageClass" $.Values.storageClass "size" $metrics.size) | nindent 4 }}
+  podMetadata:
+    labels:
+      monitoring.ostendorf.systems/pair: metrics
+  affinity:
+    {{- include "victoria-stack.pairAffinity" "metrics" | nindent 4 }}
+  extraArgs:
+    # Metric names in Prometheus form, attribute names as sent, dots included
+    # (ADR 48): the mixins query exporter metrics by their Prometheus names,
+    # and k8s.namespace.name has to read the same in metrics, logs and traces.
+    opentelemetry.convertMetricNamesToPrometheus: "true"
+  # VictoriaMetrics sizes its caches from the limit; too little is slow
+  # inserts first, then OOM kills (monitoring.metrics.memory).
+  resources:
+    requests:
+      cpu: 100m
+      memory: 1Gi
+    limits:
+      memory: {{ required "signals.metrics.memory is required" $metrics.memory }}
+---
+apiVersion: operator.victoriametrics.com/v1
+kind: VLSingle
+metadata:
+  name: logs-{{ $instance }}
+  labels:
+    {{- include "victoria-stack.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  image:
+    {{- include "victoria-stack.image" $.Values.images.logs | nindent 4 }}
+  retentionPeriod: {{ required "signals.logs.retention is required" $logs.retention | quote }}
+  retentionMaxDiskSpaceUsageBytes: {{ required "signals.logs.maxDiskBytes is required" $logs.maxDiskBytes | quote }}
+  storage:
+    {{- include "victoria-stack.storage" (dict "storageClass" $.Values.storageClass "size" $logs.size) | nindent 4 }}
+  podMetadata:
+    labels:
+      monitoring.ostendorf.systems/pair: logs
+  affinity:
+    {{- include "victoria-stack.pairAffinity" "logs" | nindent 4 }}
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+---
+apiVersion: operator.victoriametrics.com/v1
+kind: VTSingle
+metadata:
+  name: traces-{{ $instance }}
+  labels:
+    {{- include "victoria-stack.labels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  image:
+    {{- include "victoria-stack.image" $.Values.images.traces | nindent 4 }}
+  retentionPeriod: {{ required "signals.traces.retention is required" $traces.retention | quote }}
+  retentionMaxDiskSpaceUsageBytes: {{ required "signals.traces.maxDiskBytes is required" $traces.maxDiskBytes | quote }}
+  storage:
+    {{- include "victoria-stack.storage" (dict "storageClass" $.Values.storageClass "size" $traces.size) | nindent 4 }}
+  podMetadata:
+    labels:
+      monitoring.ostendorf.systems/pair: traces
+  affinity:
+    {{- include "victoria-stack.pairAffinity" "traces" | nindent 4 }}
+  extraArgs:
+    # Service graph edges from the spans, for Grafana's service map.
+    servicegraph.enableTask: "true"
+  resources:
+    requests:
+      cpu: 50m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+{{- end }}

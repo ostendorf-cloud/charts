@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: oauth2-proxy-config
+description: What oauth2-proxy reads that its chart does not create, and who may route to it (ADR 52)
+type: application
+version: 0.1.0

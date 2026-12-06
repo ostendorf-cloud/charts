@@ -1,0 +1,66 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+A static NFS PersistentVolume and the claim bound to it.
+
+- No storage class on either object: an empty string means static binding, and
+  leaving it unset would hand the claim to the default provisioner, Longhorn,
+  which would quietly give out a replicated volume instead of the export.
+- Bound both ways, claimRef here and volumeName in the claim, so neither can
+  pick up something else in the meantime.
+- Retain: deleting the claim must never be able to touch the NAS data.
+- The PersistentVolume is cluster scoped, so its name carries the namespace to
+  stay unique across releases of this chart.
+*/ -}}
+{{- $name := printf "%s-%s" .Release.Namespace .Release.Name }}
+{{- $options := concat (list (printf "nfsvers=%s" (.Values.nfsVersion | toString))) .Values.mountOptions }}
+apiVersion: v1
+kind: PersistentVolume
+metadata:
+  name: {{ $name }}
+  labels:
+    app.kubernetes.io/name: nfs-volume
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    # The data lives on the NAS; removing the release must not take the binding
+    # of a running workload with it.
+    helm.sh/resource-policy: keep
+spec:
+  capacity:
+    storage: {{ required "size is required, a PersistentVolume must declare a capacity" .Values.size }}
+  accessModes:
+    - {{ .Values.accessMode }}
+  persistentVolumeReclaimPolicy: Retain
+  storageClassName: ""
+  mountOptions:
+    {{- range $options }}
+    - {{ . }}
+    {{- end }}
+  nfs:
+    server: {{ required "server is required" .Values.server | quote }}
+    path: {{ required "path is required" .Values.path | quote }}
+    readOnly: {{ .Values.readOnly }}
+  claimRef:
+    namespace: {{ .Release.Namespace }}
+    name: {{ .Release.Name }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: nfs-volume
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - {{ .Values.accessMode }}
+  storageClassName: ""
+  volumeName: {{ $name }}
+  resources:
+    requests:
+      storage: {{ .Values.size }}

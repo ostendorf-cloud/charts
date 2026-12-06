@@ -1,0 +1,32 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Cilium's own GatewayClass creates IPv4 only Services. Every name the router
+answers locally needs an A and an AAAA record, or AAAA queries reach the public
+*.ostendorf.cloud wildcard (ADR 17), so the Gateway's Service is dual stack.
+*/ -}}
+apiVersion: cilium.io/v2alpha1
+kind: CiliumGatewayClassConfig
+metadata:
+  name: dual-stack
+  namespace: {{ .Release.Namespace }}
+spec:
+  service:
+    ipFamilyPolicy: RequireDualStack
+    ipFamilies:
+      - IPv4
+      - IPv6
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GatewayClass
+metadata:
+  name: cilium-dual-stack
+spec:
+  controllerName: io.cilium/gateway-controller
+  parametersRef:
+    group: cilium.io
+    kind: CiliumGatewayClassConfig
+    name: dual-stack
+    namespace: {{ .Release.Namespace }}

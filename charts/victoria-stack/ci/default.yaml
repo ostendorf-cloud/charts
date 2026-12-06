@@ -1,0 +1,35 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Image tags, volumes and the path of the bot token in OpenBao. No token.
+images:
+  metrics: {repository: victoriametrics/victoria-metrics, tag: v1.120.0}
+  logs: {repository: victoriametrics/victoria-logs, tag: v1.20.0}
+  traces: {repository: victoriametrics/victoria-traces, tag: v0.1.0}
+  vmauth: {repository: victoriametrics/vmauth, tag: v1.120.0}
+  vmalert: {repository: victoriametrics/vmalert, tag: v1.120.0}
+storageClass: longhorn-local
+signals:
+  metrics:
+    size: 50Gi
+    retention: 90d
+    memory: 2Gi
+  logs:
+    size: 50Gi
+    retention: 30d
+    maxDiskBytes: 40GB
+  traces:
+    size: 20Gi
+    retention: 14d
+    maxDiskBytes: 16GB
+gateway:
+  host: otel-gateway.monitoring.svc
+alertmanager:
+  telegram:
+    chatId: 1234
+    store: openbao-apps
+    key: alertmanager/telegram
+  heartbeat:
+    enabled: true
+    store: openbao-apps
+    key: alertmanager/heartbeat

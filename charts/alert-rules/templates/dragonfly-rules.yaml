@@ -1,0 +1,72 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Dragonfly's alerts (ADR 46, ADR 49), on the metrics every dragonfly-instance
+release's PodMonitor scrapes as job dragonfly; namespace and app tell the
+instances apart. Names as Dragonfly exposes them; the metrics collector keeps
+counters without _total as they are (ADR 64).
+
+dragonfly_master is each pod's own view. The operator labels the master and
+points the Service at it, so no pod reporting 1 means the application cannot
+write. The master_* gauges exist on replicas only.
+
+The {{ $labels }} templates are vmalert's, written as Helm literals.
+*/ -}}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: dragonfly
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    - name: dragonfly
+      rules:
+        # One pod down is what the replica is for. A NetworkPolicy that keeps
+        # the collector out shows here too.
+        - alert: DragonflyInstanceDown
+          expr: up{job="dragonfly"} == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Dragonfly pod {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.app }} does not answer on /metrics.`}}'
+        # Failover takes about 30 seconds after a node is lost (ADR 46).
+        - alert: DragonflyNoMaster
+          expr: count by (namespace, app) (up{job="dragonfly"}) unless on (namespace, app) (dragonfly_master{job="dragonfly"} == 1)
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`Dragonfly {{ $labels.namespace }}/{{ $labels.app }} has no master; its application cannot write.`}}'
+        # A pod the operator did not turn back into a replica: it serves as
+        # master for nobody and replicates nothing.
+        - alert: DragonflySeveralMasters
+          expr: sum by (namespace, app) (dragonfly_master{job="dragonfly"}) > 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Dragonfly {{ $labels.namespace }}/{{ $labels.app }} has {{ $value }} masters; one of them replicates nothing.`}}'
+        - alert: DragonflyReplicationBroken
+          expr: dragonfly_master_link_status{job="dragonfly"} == 0 or dragonfly_master_sync_in_progress{job="dragonfly"} == 1
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Dragonfly replica {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.app }} is not in sync with its master.`}}'
+        # Without cache mode, writes fail once maxmemory, the memory limit, is
+        # reached.
+        - alert: DragonflyMemoryNearLimit
+          expr: |
+            dragonfly_memory_used_bytes{job="dragonfly"} / dragonfly_memory_max_bytes{job="dragonfly"} > 0.85
+              and dragonfly_memory_max_bytes{job="dragonfly"} > 0
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`Dragonfly {{ $labels.pod }} of {{ $labels.namespace }}/{{ $labels.app }} uses {{ $value | humanizePercentage }} of its maxmemory.`}}'
+            description: Raise its memory in dragonfly_instances; writes fail at the limit.

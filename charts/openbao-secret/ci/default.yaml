@@ -1,0 +1,20 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One plain Secret and one templated Secret, both by path in OpenBao. No value.
+store: openbao-apps
+secrets:
+  - name: demo-password
+    data:
+      - secretKey: password
+        key: demo/postgres
+        property: password
+  - name: demo-config
+    data:
+      - secretKey: password
+        key: demo/postgres
+        property: password
+    template:
+      conf.php: |
+        [model_options]
+        pwd = "{{ .password }}"

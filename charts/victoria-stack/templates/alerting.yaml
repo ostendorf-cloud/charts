@@ -1,0 +1,210 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Alerting (ADR 49): one vmalert per metrics instance, reading from and writing
+its recording rules to that instance only, and an Alertmanager pair that both
+notify and that deduplicates their identical alerts.
+*/ -}}
+{{- range $instance := list "a" "b" }}
+{{- $metrics := printf "http://vmsingle-metrics-%s.%s.svc:8428" $instance $.Release.Namespace }}
+---
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlert
+metadata:
+  name: alerts-{{ $instance }}
+  labels:
+    {{- include "victoria-stack.labels" $ | nindent 4 }}
+spec:
+  image:
+    {{- include "victoria-stack.image" $.Values.images.vmalert | nindent 4 }}
+  replicaCount: 1
+  evaluationInterval: 30s
+  # Every VMRule in the cluster: the alert-rules release and whatever the
+  # operator converted from charts' PrometheusRules.
+  selectAllByDefault: true
+  datasource:
+    url: {{ $metrics | quote }}
+  remoteWrite:
+    url: {{ $metrics | quote }}
+  remoteRead:
+    url: {{ $metrics | quote }}
+  notifiers:
+    - selector:
+        labelSelector:
+          matchLabels:
+            monitoring.ostendorf.systems/alertmanager: "true"
+        namespaceSelector:
+          matchNames:
+            - {{ $.Release.Namespace }}
+  resources:
+    requests:
+      cpu: 20m
+      memory: 64Mi
+    limits:
+      memory: 256Mi
+{{- end }}
+---
+{{- $telegram := .Values.alertmanager.telegram }}
+{{- if not (int64 $telegram.chatId) }}
+{{- fail "alertmanager.telegram.chatId is required" }}
+{{- end }}
+{{- $heartbeat := .Values.alertmanager.heartbeat }}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMAlertmanager
+metadata:
+  name: alertmanager
+  labels:
+    {{- include "victoria-stack.labels" . | nindent 4 }}
+    monitoring.ostendorf.systems/alertmanager: "true"
+spec:
+  replicaCount: {{ int .Values.alertmanager.replicas }}
+  # http like every other component, which the stack's ServiceMonitor scrapes;
+  # the operator's default is web.
+  portName: http
+  selectAllByDefault: false
+  # Mounted at /etc/vm/secrets/<name>.
+  secrets:
+    - alertmanager-telegram
+    {{- if $heartbeat.enabled }}
+    - alertmanager-heartbeat
+    {{- end }}
+  configRawYaml: |
+    route:
+      receiver: telegram
+      group_by: [alertname, namespace]
+      group_wait: 30s
+      group_interval: 5m
+      repeat_interval: 12h
+      routes:
+        {{- if $heartbeat.enabled }}
+        # The heartbeat (ADR 67): Watchdog always fires, so Uptime Kuma's push
+        # monitor hears from Alertmanager every minute and alerts when it
+        # stops. A repeat goes out on a group_interval tick once
+        # repeat_interval has passed since the last send; equal to the
+        # interval, the tick lands just short of it and every other one
+        # sends, so repeat_interval is below it.
+        - receiver: uptime-kuma
+          matchers: ['alertname = "Watchdog"']
+          group_wait: 0s
+          group_interval: 1m
+          repeat_interval: 30s
+        {{- else }}
+        # The heartbeat, until Uptime Kuma's push monitor exists.
+        - receiver: blackhole
+          matchers: ['alertname = "Watchdog"']
+        {{- end }}
+        # What is only there to inhibit or inform.
+        - receiver: blackhole
+          matchers: ['alertname = "InfoInhibitor"']
+        - receiver: blackhole
+          matchers: ['severity =~ "info|none"']
+    inhibit_rules:
+      # mount_point too: a critical on one filesystem of a VM must not hide a
+      # warning on another.
+      - source_matchers: ['severity = "critical"']
+        target_matchers: ['severity = "warning"']
+        equal: [alertname, namespace, mount_point]
+    receivers:
+      - name: blackhole
+      - name: telegram
+        telegram_configs:
+          - bot_token_file: /etc/vm/secrets/alertmanager-telegram/token
+            chat_id: {{ int64 $telegram.chatId }}
+            send_resolved: true
+            parse_mode: HTML
+            # files/telegram.tmpl: severity first, then only what locates the
+            # problem, instead of every label.
+            message: {{ .Files.Get "files/telegram.tmpl" | toJson }}
+      {{- if $heartbeat.enabled }}
+      # The push URL is a file, it carries the monitor's token.
+      - name: uptime-kuma
+        webhook_configs:
+          - url_file: /etc/vm/secrets/alertmanager-heartbeat/url
+            send_resolved: false
+      {{- end }}
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: vmalertmanager
+  resources:
+    requests:
+      cpu: 10m
+      memory: 32Mi
+    limits:
+      memory: 128Mi
+---
+{{- /*
+A plain ClusterIP Service for alertmanager.ostendorf.systems: the operator's own
+is headless, for the gossip between the replicas, which is no Gateway backend
+to rely on. Either replica answers with the shared state.
+*/}}
+apiVersion: v1
+kind: Service
+metadata:
+  name: alertmanager
+  labels:
+    {{- include "victoria-stack.labels" . | nindent 4 }}
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: vmalertmanager
+    app.kubernetes.io/instance: alertmanager
+  ports:
+    - name: http
+      port: 9093
+      targetPort: http
+---
+{{- /*
+The bot token from OpenBao (ADR 42): Alertmanager reads it as a file from the
+Secret the operator mounts, never from its config.
+*/}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-telegram
+  labels:
+    {{- include "victoria-stack.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ required "alertmanager.telegram.refreshInterval is required" $telegram.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "alertmanager.telegram.store is required" $telegram.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: alertmanager-telegram
+    creationPolicy: Owner
+  data:
+    - secretKey: token
+      remoteRef:
+        key: {{ required "alertmanager.telegram.key is required" $telegram.key | quote }}
+        property: {{ required "alertmanager.telegram.property is required" $telegram.property | quote }}
+{{- if $heartbeat.enabled }}
+---
+{{- /*
+Uptime Kuma's push URL from OpenBao (ADR 67), which the uptime-kuma module
+generates, as a file like the bot token.
+*/}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: alertmanager-heartbeat
+  labels:
+    {{- include "victoria-stack.labels" . | nindent 4 }}
+spec:
+  refreshInterval: {{ required "alertmanager.heartbeat.refreshInterval is required" $heartbeat.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "alertmanager.heartbeat.store is required" $heartbeat.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: alertmanager-heartbeat
+    creationPolicy: Owner
+  data:
+    - secretKey: url
+      remoteRef:
+        key: {{ required "alertmanager.heartbeat.key is required" $heartbeat.key | quote }}
+        property: {{ required "alertmanager.heartbeat.property is required" $heartbeat.property | quote }}
+{{- end }}

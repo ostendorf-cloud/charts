@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: alert-rules
+description: The mixins' alerts and recording rules and the cluster's own alerts as VMRules (ADR 49)
+type: application
+version: 0.1.0

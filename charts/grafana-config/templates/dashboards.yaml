@@ -1,0 +1,33 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One ConfigMap per dashboard, found by the sidecar through its label and filed
+into the folder the annotation names. The JSON is passed through as given:
+fetched upstream, or rendered by the grafana-dashboard module (ADR 64), whose
+entries carry source own. make check-dashboard-metrics reads that label.
+*/ -}}
+{{- range $name, $dashboard := .Values.dashboards }}
+{{- if not $dashboard.json }}
+{{- fail (printf "dashboards.%s.json is required" $name) }}
+{{- end }}
+{{- $source := $dashboard.source | default "upstream" }}
+{{- if not (has $source (list "own" "upstream")) }}
+{{- fail (printf "dashboards.%s.source is own or upstream" $name) }}
+{{- end }}
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: dashboard-{{ $name }}
+  labels:
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    app.kubernetes.io/part-of: grafana
+    grafana_dashboard: "1"
+    monitoring.ostendorf.systems/dashboard: {{ $source }}
+  annotations:
+    grafana_folder: {{ required (printf "dashboards.%s.folder is required" $name) $dashboard.folder | quote }}
+data:
+  {{ $name }}.json: {{ $dashboard.json | toJson }}
+{{- end }}

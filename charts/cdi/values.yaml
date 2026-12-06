@@ -1,0 +1,22 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Seconds CDI keeps a DataVolume after its import succeeded, before deleting
+# it. -1 never deletes: a VM disk's DataVolume is an object of its chart, and
+# CDI removing it would make every apply recreate it.
+dataVolumeTTLSeconds: -1
+
+# Refuse to uninstall CDI while DataVolumes or PVCs it manages exist.
+uninstallStrategy: BlockUninstallIfWorkloadsExist
+
+# HonorWaitForFirstConsumer keeps CDI from starting an import pod on a storage
+# class whose volumeBindingMode is WaitForFirstConsumer. Without it CDI binds
+# the volume wherever the import lands, and the VM is then pinned to that node
+# for good. Longhorn's default class binds immediately, so this changes nothing
+# today; it matters for the single replica class of ADR 23 and it is what
+# upstream's own CDI resource sets. KubeVirt Manager requires it.
+#
+# The KubeVirt side of its requirements, ExpandDisks, is not here: that gate
+# went GA in KubeVirt v1.8.0 and is always on in the v1.9 the cluster runs.
+featureGates:
+  - HonorWaitForFirstConsumer

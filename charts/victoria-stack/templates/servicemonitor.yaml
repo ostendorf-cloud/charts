@@ -1,0 +1,31 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The stack's own metrics, scraped by the collector's Target Allocator like every
+other ServiceMonitor (ADR 48). The operator's own VMServiceScrape objects are
+turned off, nothing here runs vmagent. The job is the Service name, for
+example vmsingle-metrics-a, which the VictoriaMetrics dashboards filter on.
+*/ -}}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: victoria-stack
+  labels:
+    {{- include "victoria-stack.labels" . | nindent 4 }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      managed-by: vm-operator
+    matchExpressions:
+      - key: app.kubernetes.io/name
+        operator: In
+        values: [vmsingle, vlsingle, vtsingle, vmauth, vmalert, vmalertmanager]
+  endpoints:
+    - port: http
+      path: /metrics
+      interval: 30s

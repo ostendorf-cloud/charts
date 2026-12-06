@@ -1,0 +1,67 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The backends of metrics, logs and traces, their vmauth, vmalert and
+# Alertmanager, as custom resources of the victoria-metrics-operator (ADR 47,
+# ADR 49). Every instance comes as a pair, a and b, on different nodes; the
+# collector's gateway writes to both.
+
+# Image repository and tag of every component.
+images:
+  metrics: {repository: victoriametrics/victoria-metrics, tag: ""}
+  logs: {repository: victoriametrics/victoria-logs, tag: ""}
+  traces: {repository: victoriametrics/victoria-traces, tag: ""}
+  vmauth: {repository: victoriametrics/vmauth, tag: ""}
+  vmalert: {repository: victoriametrics/vmalert, tag: ""}
+
+# longhorn-local: each instance is one copy, the pair is the redundancy
+# (ADR 23).
+storageClass: ""
+
+# Per signal: size is one instance's volume, retention the operator's
+# retentionPeriod. maxDiskBytes (logs and traces) is where the oldest data is
+# dropped before the volume fills.
+signals:
+  metrics:
+    size: ""
+    retention: ""
+  logs:
+    size: ""
+    retention: ""
+    maxDiskBytes: ""
+  traces:
+    size: ""
+    retention: ""
+    maxDiskBytes: ""
+
+# vmauth replicas per signal. Stateless, spread over nodes.
+authReplicas: 2
+
+# The collector's gateway. vmauth forwards OTLP writes from outside to its
+# external receiver, so they reach both instances of a signal.
+gateway:
+  host: ""
+  externalPort: 4319
+
+# Alertmanager and its receiver, Telegram (ADR 49). The bot token is read
+# from OpenBao by External Secrets: store is the ClusterSecretStore, key the
+# bot's path in the mount, property the field holding the token.
+alertmanager:
+  replicas: 2
+  telegram:
+    chatId: 0
+    store: ""
+    key: ""
+    property: token
+    refreshInterval: 1h
+  # The Watchdog to Uptime Kuma's push monitor (ADR 67). Off, Watchdog goes
+  # nowhere. On, the push URL is read like the bot token and mounted; the
+  # Secret has to exist before Alertmanager's pods can start.
+  heartbeat:
+    enabled: false
+    store: ""
+    key: ""
+    property: url
+    refreshInterval: 1h
+
+chartChecksum: ""

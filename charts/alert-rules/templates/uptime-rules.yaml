@@ -1,0 +1,63 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Alerts for the uptime probes (ADR 67): blackbox_exporter, job
+blackbox-exporter, probing every Gateway route and monitoring.probes. Both of
+its pods probe every target; target is the route or probe name, instance the
+URL or host, probe_scope route, home or outside.
+
+TargetDown leaves the job to these: a failed probe is probe_success 0 on a
+scrape that worked, a scrape that failed is the exporter itself.
+
+The {{ $labels }} templates are vmalert's, written as Helm literals.
+*/ -}}
+apiVersion: operator.victoriametrics.com/v1beta1
+kind: VMRule
+metadata:
+  name: uptime
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: alert-rules
+spec:
+  groups:
+    - name: uptime
+      rules:
+        # Failing from either pod counts: each probes through its own node,
+        # and a Gateway broken on one node fails every name there (pitfalls).
+        - alert: ProbeFailed
+          expr: min by (namespace, target, instance, probe_scope) (probe_success{job="blackbox-exporter"}) == 0
+          for: 3m
+          labels:
+            severity: critical
+          annotations:
+            summary: '{{`{{ $labels.target }} ({{ $labels.instance }}) fails its probe.`}}'
+            description: The Uptime dashboard shows the status code, the phase that failed and from which pod; failing from one pod only points at that node.
+        # cert-manager renews at 30 days left (its own alerts watch that); a
+        # certificate seen with 14 days left is a renewal that failed, or one
+        # outside the cluster (Caddy on uptime-kuma, Cloudflare, mailcow).
+        - alert: ProbeCertificateExpiresSoon
+          expr: min by (namespace, target, instance, probe_scope) (probe_ssl_earliest_cert_expiry{job="blackbox-exporter"}) - time() < 14 * 86400
+          for: 1h
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`The certificate of {{ $labels.instance }} expires in {{ $value | humanizeDuration }}.`}}'
+            description: For a route behind Keycloak this is the login page's certificate, the probe follows the redirect.
+        - alert: BlackboxExporterDown
+          expr: count by (namespace, pod) (up{job="blackbox-exporter"} == 0) > 0
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: '{{`blackbox_exporter pod {{ $labels.pod }} does not answer; its probes are missing, the other pod still probes.`}}'
+        # No probe result at all: both pods gone, or the Target Allocator no
+        # longer reads the ServiceMonitors.
+        - alert: ProbesMissing
+          expr: absent(probe_success{job="blackbox-exporter"})
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            summary: No uptime probe has reported for 15 minutes; nothing watches the routes from inside.

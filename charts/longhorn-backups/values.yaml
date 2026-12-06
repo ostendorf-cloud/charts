@@ -1,0 +1,40 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Credential Longhorn authenticates to the offsite bucket with. The Secret's
+# name is what defaultBackupStore.backupTargetCredentialSecret on the Longhorn
+# release points at, so the two have to agree.
+secretName: longhorn-backup-target
+
+# Hetzner Object Storage. endpoint is the full URL including the scheme;
+# Longhorn derives the region from the backup target URL, not from here.
+#
+# The key itself comes from OpenBao through External Secrets (ADR 42): store is
+# the ClusterSecretStore of its kv mount, key the path inside it, and the two
+# properties the fields to read. No key is ever passed to this chart.
+target:
+  endpoint: ""
+  store: ""
+  key: ""
+  accessProperty: access_key
+  secretProperty: secret_key
+  refreshInterval: 1h
+
+# Schedules, keyed by the RecurringJob's name. All required per entry:
+#
+#   task        backup or snapshot
+#   cron        standard five field cron, in the cluster's timezone (UTC)
+#   retain      how many results of this job are kept, per volume
+#   concurrency how many volumes the job works on at once
+#   groups      recurring job groups the job applies to; "default" is the group
+#               every volume joins unless its StorageClass says otherwise
+#
+# jobs:
+#   daily-backup:
+#     task: backup
+#     cron: "0 2 * * *"
+#     retain: 14
+#     concurrency: 2
+#     groups:
+#       - default
+jobs: {}

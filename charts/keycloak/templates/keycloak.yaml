@@ -1,0 +1,115 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One Keycloak, named keycloak, so the operator's StatefulSet is keycloak and its
+Service keycloak-service (ADR 51).
+
+The image is left to the operator, which runs the Keycloak release of its own
+version: versions.keycloak pins both.
+*/ -}}
+{{- $hostname := required "hostname is required" .Values.hostname }}
+{{- $admin := required "admin is required" .Values.admin }}
+{{- if not (hasPrefix "https://" $hostname) }}
+{{- fail "hostname is a full https:// URL, it is the issuer" }}
+{{- end }}
+{{- if not (hasPrefix "https://" $admin) }}
+{{- fail "admin is a full https:// URL" }}
+{{- end }}
+{{- if eq $hostname $admin }}
+{{- fail "admin has to differ from hostname, the public name must not carry the admin console" }}
+{{- end }}
+apiVersion: k8s.keycloak.org/v2beta1
+kind: Keycloak
+metadata:
+  name: keycloak
+  namespace: {{ .Release.Namespace }}
+  annotations:
+    # Deleting it would delete the StatefulSet with it; the data is in
+    # PostgreSQL, but every session and every login would stop.
+    helm.sh/resource-policy: keep
+spec:
+  instances: {{ required "instances is required" .Values.instances | int }}
+
+  hostname:
+    hostname: {{ $hostname | quote }}
+    admin: {{ $admin | quote }}
+    # Pods reach the token endpoint through the Gateway like everyone else, so
+    # tokens name one issuer however they were fetched.
+    backchannelDynamic: false
+
+  # TLS ends at the Gateway (ADR 20).
+  http:
+    httpEnabled: true
+  proxy:
+    headers: xforwarded
+  ingress:
+    enabled: false
+
+  db:
+    vendor: postgres
+    host: {{ required "database.host is required" .Values.database.host | quote }}
+    port: {{ .Values.database.port | int }}
+    database: {{ required "database.name is required" .Values.database.name | quote }}
+    usernameSecret:
+      name: {{ required "database.secret is required" .Values.database.secret | quote }}
+      key: username
+    passwordSecret:
+      name: {{ .Values.database.secret | quote }}
+      key: password
+
+  bootstrapAdmin:
+    service:
+      secret: {{ .Values.bootstrap.secretName | quote }}
+
+  additionalOptions:
+    # CloudNativePG serves TLS; without this the driver falls back to plain.
+    - name: db-url-properties
+      value: "?sslmode=require"
+    # /metrics on the management port, which the operator's ServiceMonitor
+    # scrapes (ADR 48).
+    - name: metrics-enabled
+      value: "true"
+    - name: health-enabled
+      value: "true"
+    # What Keycloak's own dashboards read (ADR 60): request latency histograms,
+    # and logins and their errors per realm and client.
+    - name: http-metrics-histograms-enabled
+      value: "true"
+    - name: event-metrics-user-enabled
+      value: "true"
+    - name: event-metrics-user-tags
+      value: "realm,idp,clientId"
+
+  resources:
+    requests:
+      cpu: {{ required "resources.cpu is required" .Values.resources.cpu | quote }}
+      memory: {{ required "resources.memoryRequest is required" .Values.resources.memoryRequest | quote }}
+    limits:
+      memory: {{ required "resources.memoryLimit is required" .Values.resources.memoryLimit | quote }}
+
+  # One pod per node, so a node down leaves a pod answering.
+  scheduling:
+    affinity:
+      podAntiAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          - topologyKey: kubernetes.io/hostname
+            labelSelector:
+              matchLabels:
+                app: keycloak
+                app.kubernetes.io/instance: keycloak
+
+  # The operator's own policy: the clustering ports only between the pods, the
+  # HTTP port from anywhere, which is the Gateway. The management port only
+  # from the metrics collector; kubelet's probes come from the node, which
+  # Cilium always admits.
+  networkPolicy:
+    enabled: true
+    management:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: {{ required "monitoringNamespace is required" .Values.monitoringNamespace | quote }}
+
+  serviceMonitor:
+    enabled: true

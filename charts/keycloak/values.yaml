@@ -1,0 +1,45 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Keycloak through the Keycloak Operator (ADR 51). The operator turns the
+# Keycloak object into a StatefulSet named keycloak and the Service
+# keycloak-service on port 8080, which the gateway routes point at.
+
+# Pods, one per node. Two share their caches through the database (jdbc-ping),
+# so nothing else is needed for clustering.
+instances: 2
+
+# Full URLs. hostname is the frontend and the issuer, admin the admin console.
+# TLS ends at the Gateway, Keycloak speaks plain HTTP behind it.
+hostname: ""
+admin: ""
+
+# The CloudNativePG cluster: its -rw Service, the database, and the basic-auth
+# Secret with the owner's username and password (ADR 44).
+database:
+  host: ""
+  name: ""
+  secret: ""
+  port: 5432
+
+# The bootstrap service account, from OpenBao into the Secret the operator
+# names in bootstrapAdmin.service (ADR 42). The path holds client_id and
+# client_secret; Keycloak wants client-id and client-secret.
+bootstrap:
+  secretName: keycloak-bootstrap-service
+  store: ""
+  key: ""
+  refreshInterval: 1h
+
+# Per pod. No CPU limit: Keycloak starts slowly under one.
+resources:
+  cpu: 100m
+  memoryRequest: 1280Mi
+  memoryLimit: 2Gi
+
+# The namespace the metrics collector runs in. The operator's NetworkPolicy
+# admits it, and nobody else from outside, to the management port with
+# /metrics and /health.
+monitoringNamespace: monitoring
+
+chartChecksum: ""

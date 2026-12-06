@@ -1,0 +1,29 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# NFS server address and export path. Both required. An address rather than a
+# name, so mounting never depends on name resolution on the node.
+server: ""
+path: ""
+
+# Declared capacity of the volume. Required. Nothing enforces it on an NFS
+# export; it exists because a PersistentVolume must state one and the claim has
+# to fit inside it.
+size: ""
+
+# Mount the export read only, in the volume itself rather than only in the pod.
+# Read only also keeps the kubelet from recursively chowning the export for
+# fsGroup.
+readOnly: true
+
+# NFS protocol version, forced rather than negotiated: a fallback to NFSv3
+# needs rpcbind and two more services, which a firewall opened for NFSv4 alone
+# does not pass, and the mount then hangs instead of failing.
+nfsVersion: "4.1"
+
+# Extra mount options, appended after the version.
+mountOptions: []
+
+# Access mode of both objects. ReadOnlyMany lets every node mount the same
+# export, which is what a read only library wants.
+accessMode: ReadOnlyMany

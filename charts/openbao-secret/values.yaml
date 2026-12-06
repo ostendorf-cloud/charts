@@ -1,0 +1,29 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The ClusterSecretStore every entry reads from unless it names its own, and
+# how often External Secrets reads again. Both required.
+store: ""
+refreshInterval: 1h
+
+# One Secret per entry, owned by its ExternalSecret, so both go with the
+# release. Each data item is a key of the Secret, read from key (a path inside
+# the store's mount, without data/) and property; an item from another mount
+# names its own store.
+#
+# template turns the fetched values into the Secret's content instead: each
+# entry is a key of the Secret and a Go template over the fetched keys (engine
+# v2), for a config file with a password in it. Without template the fetched
+# keys are the Secret. type is the Secret's type.
+#
+# secrets:
+#   - name: privatebin-config
+#     data:
+#       - secretKey: password
+#         key: privatebin/privatebin-postgres/privatebin
+#         property: password
+#     template:
+#       conf.php: |
+#         [model_options]
+#         pwd = "{{ .password }}"
+secrets: []

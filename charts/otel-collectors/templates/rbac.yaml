@@ -1,0 +1,153 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+ServiceAccounts and read only cluster access. The operator's own RBAC creation
+stays off, so what a collector may read is written here.
+
+One ClusterRole for the four collectors: the objects k8s_attributes,
+k8s_cluster and k8s_objects read. The kubelet's stats and metrics are a second
+one, for the node and metrics collectors only: the gateway takes OTLP from the
+LAN through vmauth, and its token should reach no kubelet. nodes/proxy is
+granted to nobody, a GET on it is enough to exec into pods. The Target
+Allocator gets its own, for the Prometheus Operator kinds it watches.
+*/ -}}
+{{- $collectors := list "node" "metrics" "cluster" "gateway" }}
+{{- range $name := $collectors }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-{{ $name }}
+  labels:
+    {{- include "otel-collectors.labels" $ | nindent 4 }}
+{{- end }}
+---
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: otel-target-allocator
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-collector
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    resources:
+      - pods
+      - namespaces
+      - nodes
+      - services
+      - endpoints
+      - events
+      - replicationcontrollers
+      - resourcequotas
+      - persistentvolumes
+      - persistentvolumeclaims
+    verbs: [get, list, watch]
+  - apiGroups: [apps]
+    resources: [replicasets, deployments, daemonsets, statefulsets]
+    verbs: [get, list, watch]
+  - apiGroups: [batch]
+    resources: [jobs, cronjobs]
+    verbs: [get, list, watch]
+  - apiGroups: [autoscaling]
+    resources: [horizontalpodautoscalers]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [events.k8s.io]
+    resources: [events]
+    verbs: [get, list, watch]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-kubelet
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+rules:
+  # kubelet_stats reads /stats/summary, the scrapes /metrics and
+  # /metrics/cadvisor of the kubelet and /metrics of the API server.
+  - apiGroups: [""]
+    resources: [nodes/stats, nodes/metrics]
+    verbs: [get]
+  - nonResourceURLs: [/metrics, /metrics/cadvisor]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-kubelet
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-kubelet
+subjects:
+{{- range $name := list "node" "metrics" }}
+  - kind: ServiceAccount
+    name: otel-{{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-collector
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-collector
+subjects:
+{{- range $name := $collectors }}
+  - kind: ServiceAccount
+    name: otel-{{ $name }}
+    namespace: {{ $.Release.Namespace }}
+{{- end }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: otel-target-allocator
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+rules:
+  - apiGroups: [""]
+    # No secrets: no monitor here authenticates with one, and reading every
+    # Secret in the cluster is not worth what it would allow.
+    resources: [pods, nodes, services, endpoints, namespaces]
+    verbs: [get, list, watch]
+  - apiGroups: [discovery.k8s.io]
+    resources: [endpointslices]
+    verbs: [get, list, watch]
+  - apiGroups: [monitoring.coreos.com]
+    resources: [servicemonitors, podmonitors, scrapeconfigs, probes]
+    verbs: [get, list, watch]
+  - nonResourceURLs: [/metrics]
+    verbs: [get]
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: otel-target-allocator
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+roleRef:
+  apiGroup: rbac.authorization.k8s.io
+  kind: ClusterRole
+  name: otel-target-allocator
+subjects:
+  - kind: ServiceAccount
+    name: otel-target-allocator
+    namespace: {{ .Release.Namespace }}
