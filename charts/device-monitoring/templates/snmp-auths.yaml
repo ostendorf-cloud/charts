@@ -1,0 +1,57 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+auths.yml for snmp_exporter: one SNMPv3 authPriv auth per device, named after
+it (ADR 57). Each device module generated its passwords and wrote them to its
+own OpenBao mount, so every entry reads from its device's store.
+
+SHA is SHA1 and AES is AES-128, the strongest RouterOS and TrueNAS offer.
+The {{ index . "..." }} expressions are External Secrets' template, written as
+Helm literals.
+*/ -}}
+{{- if not .Values.snmp.devices }}
+{{- fail "snmp.devices must not be empty: snmp_exporter reads auths.yml at start" }}
+{{- end }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ required "snmp.authsSecret is required" .Values.snmp.authsSecret }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  refreshInterval: {{ required "snmp.refreshInterval is required" .Values.snmp.refreshInterval | quote }}
+  target:
+    name: {{ .Values.snmp.authsSecret }}
+    creationPolicy: Owner
+    template:
+      engineVersion: v2
+      data:
+        auths.yml: |
+          auths:
+          {{- range $name, $device := .Values.snmp.devices }}
+            {{ $name }}:
+              version: 3
+              security_level: authPriv
+              auth_protocol: SHA
+              priv_protocol: AES
+              username: {{ printf "{{ index . %q | quote }}" (printf "%s_username" $name) }}
+              password: {{ printf "{{ index . %q | quote }}" (printf "%s_auth_password" $name) }}
+              priv_password: {{ printf "{{ index . %q | quote }}" (printf "%s_priv_password" $name) }}
+          {{- end }}
+  data:
+    {{- range $name, $device := .Values.snmp.devices }}
+    {{- range $property := list "username" "auth_password" "priv_password" }}
+    - secretKey: {{ printf "%s_%s" $name $property }}
+      sourceRef:
+        storeRef:
+          name: {{ required (printf "snmp.devices.%s.store is required" $name) $device.store | quote }}
+          kind: ClusterSecretStore
+      remoteRef:
+        key: {{ required (printf "snmp.devices.%s.key is required" $name) $device.key | quote }}
+        property: {{ $property }}
+    {{- end }}
+    {{- end }}

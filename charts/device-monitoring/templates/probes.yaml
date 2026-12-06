@@ -1,0 +1,48 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One Probe per device (ADR 57). The metrics collector's Target Allocator turns
+each into a scrape of snmp_exporter's /snmp with the device as target, its
+modules and its auth. Every device is job snmp; instance is its hostname
+rather than the polled address, and device its short name.
+*/ -}}
+{{- range $name, $device := .Values.snmp.devices }}
+{{- if not (regexMatch "^[0-9]{1,3}(\\.[0-9]{1,3}){3}$" (toString $device.address)) }}
+{{- fail (printf "snmp.devices.%s.address must be an IPv4 address, SNMP is polled over IPv4" $name) }}
+{{- end }}
+{{- if not $device.modules }}
+{{- fail (printf "snmp.devices.%s.modules must not be empty" $name) }}
+{{- end }}
+---
+apiVersion: monitoring.coreos.com/v1
+kind: Probe
+metadata:
+  name: snmp-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ $.Release.Service }}
+    app.kubernetes.io/part-of: device-monitoring
+spec:
+  jobName: snmp
+  interval: {{ required "snmp.interval is required" $.Values.snmp.interval }}
+  scrapeTimeout: {{ required "snmp.scrapeTimeout is required" $.Values.snmp.scrapeTimeout }}
+  prober:
+    url: {{ required "snmp.prober is required" $.Values.snmp.prober | quote }}
+    path: /snmp
+  module: {{ join "," $device.modules | quote }}
+  params:
+    - name: auth
+      values:
+        - {{ $name | quote }}
+  targets:
+    staticConfig:
+      static:
+        - {{ $device.address | quote }}
+      labels:
+        device: {{ $name | quote }}
+      relabelingConfigs:
+        - targetLabel: instance
+          replacement: {{ required (printf "snmp.devices.%s.hostname is required" $name) $device.hostname | quote }}
+{{- end }}

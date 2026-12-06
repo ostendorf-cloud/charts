@@ -1,0 +1,24 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The vendor modules upstream's snmp.yml does not ship, generated from their
+MIBs by `make snmp-generate` into files/ (ADR 57). Only rendered once one
+exists; snmp_exporter reads them as its third config file.
+*/ -}}
+{{- $modules := .Files.Glob "files/snmp-*.yml" }}
+{{- if $modules }}
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: {{ required "snmp.modulesConfigMap is required" .Values.snmp.modulesConfigMap }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: device-monitoring
+data:
+  {{- range $path, $_ := $modules }}
+  {{ base $path }}: {{ $.Files.Get $path | quote }}
+  {{- end }}
+{{- end }}

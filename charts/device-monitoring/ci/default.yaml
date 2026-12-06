@@ -1,0 +1,27 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Two devices and the MKTXP exporter. The values are placeholders, nothing is polled.
+snmp:
+  prober: snmp-exporter.monitoring.svc:9116
+  devices:
+    router-1:
+      hostname: router-1.example.invalid
+      address: 192.0.2.1
+      modules: [if_mib, system, mikrotik]
+      store: openbao-router
+      key: snmp
+    nas-1:
+      hostname: nas-1.example.invalid
+      address: 192.0.2.2
+      modules: [if_mib, truenas]
+      store: openbao-nas
+      key: snmp
+mktxp:
+  enabled: true
+  image: registry.example/mktxp:1
+  router:
+    name: router-1
+    address: 192.0.2.1
+    store: openbao-router
+    key: mktxp
