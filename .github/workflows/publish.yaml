@@ -59,8 +59,10 @@ jobs:
             echo "VERSION=${BASH_REMATCH[2]}"
           } >> "${GITHUB_ENV}"
 
+      # An application chart may depend on a library chart of this repository through file://.
+      # The dependency update unpacks it into the chart, so the package carries the library.
       - name: Package the chart
-        run: helm package "charts/${CHART}"
+        run: helm package --dependency-update "charts/${CHART}"
 
       - name: Verify the packaged chart version matches the release
         run: |

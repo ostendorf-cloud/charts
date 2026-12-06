@@ -64,17 +64,19 @@ tasks:
         )"
         addlicense -check -c "Simon Ostendorf" -y 2026 -l apache -s=only -- ${files}
 
-  # The test charts depend on a library chart through file://, and Helm wants the dependency
-  # unpacked into the chart's charts/ directory before it lints or renders. No network is needed.
+  # The test charts and an application chart such as http-route depend on a library chart through
+  # file://, and Helm wants the dependency unpacked into the chart's charts/ directory before it
+  # lints or renders. No network is needed. A chart without dependencies is skipped.
   helm:deps:
-    desc: Build the dependencies of every test chart
+    desc: Build the dependencies of every test chart and application chart
     internal: true
     run: once
     cmds:
       - |
         set -eu
-        for chart in test-charts/*/; do
+        for chart in charts/*/ test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
+          grep -q '^dependencies:' "${chart}Chart.yaml" || continue
           helm dependency build "${chart}"
         done
 
@@ -125,10 +127,10 @@ tasks:
         done
         for chart in test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
-          helm template "${chart}" | kubeconform -strict -summary
+          helm template "${chart}" | kubeconform -strict -summary "${schemas[@]}"
           for values in "${chart}"ci/*.yaml; do
             [ -f "${values}" ] || continue
-            helm template "${chart}" --values "${values}" | kubeconform -strict -summary
+            helm template "${chart}" --values "${values}" | kubeconform -strict -summary "${schemas[@]}"
           done
         done
 
