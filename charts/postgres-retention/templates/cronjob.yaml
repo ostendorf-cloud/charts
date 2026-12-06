@@ -1,0 +1,90 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Deletes what is older than the retention from every listed table, in one
+transaction: psql runs each -c as a statement of it and stops at the first
+error. RetentionJobOverdue in the alert-rules chart watches every CronJob named
+<release>-retention.
+
+The connection URI comes from the application's own Secret; Kubernetes puts it
+into the argument through $(DATABASE_URL), so no shell is needed.
+*/ -}}
+{{- $retention := required "retention is required" .Values.retention -}}
+{{- if not (regexMatch "^[1-9][0-9]* (days|months|years)$" $retention) -}}
+{{- fail (printf "retention must be whole days, months or years, for example \"14 months\", not %q" $retention) -}}
+{{- end -}}
+{{- if not .Values.tables -}}
+{{- fail "tables is required" -}}
+{{- end -}}
+{{- range .Values.tables -}}
+{{- if not (regexMatch "^[a-z_][a-z0-9_]*$" .) -}}
+{{- fail (printf "table %q is not a lowercase SQL identifier" .) -}}
+{{- end -}}
+{{- end -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+spec:
+  schedule: {{ required "schedule is required" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      # A run that hangs on a lock ends instead of blocking every later one.
+      activeDeadlineSeconds: 600
+      template:
+        metadata:
+          labels:
+            app.kubernetes.io/name: {{ .Release.Name }}
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 26
+            runAsGroup: 26
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: {{ required "image is required" .Values.image | quote }}
+              command:
+                - psql
+              args:
+                - --no-psqlrc
+                - --single-transaction
+                - --set=ON_ERROR_STOP=1
+                - --dbname=$(DATABASE_URL)
+                {{- range .Values.tables }}
+                - {{ printf "--command=DELETE FROM %s WHERE created_at < now() - interval '%s'" . $retention | quote }}
+                {{- end }}
+              env:
+                - name: DATABASE_URL
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ required "databaseUrl.secretName is required" .Values.databaseUrl.secretName | quote }}
+                      key: {{ required "databaseUrl.key is required" .Values.databaseUrl.key | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              resources:
+                {{- toYaml .Values.resources | nindent 16 }}
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 16Mi
