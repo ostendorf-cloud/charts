@@ -1,6 +1,6 @@
 # 0001 Render the HTTPRoute from a library helper
 
-Status: proposed
+Status: accepted
 Date: 2026-12-06
 
 Concept: [Move the old charts into this repository](../concepts/charts-migration.md)
@@ -20,8 +20,7 @@ Concept: [Move the old charts into this repository](../concepts/charts-migration
 
 - The helper renders the `HTTPRoute` and the redirect route, with the guards of the current templates.
 - The `HTTPRoute` is the whole purpose of the helper, so this is a deliberate exception to the no CRD rule.
-- One implementation replaces a copy in every chart.
-- The ServiceMonitor stays a values contract plus a reference template, as in `ostendorf-netpol`.
+  One implementation replaces a copy in every chart.
 - The library is its own release-me component and starts at 0.1.0.
 - The application chart `charts/http-route` and its component are removed.
 - The release `http-route/v0.1.0` is deleted last, with the tag and the ghcr package version.
@@ -30,7 +29,8 @@ Concept: [Move the old charts into this repository](../concepts/charts-migration
 ## Consequences
 
 - One route implementation serves `web-app` and every later consumer.
-- The exception weakens the library rule, and `AGENTS.md` needs an amendment.
+- The exception weakens the library rule.
+- `AGENTS.md` needs an amendment, including its line that no `docs/adr` exists yet.
 - Consumers of the old OCI chart break once `http-route/v0.1.0` is deleted.
 - The new name means a new ghcr package and a new package permission setting in the infrastructure repository.
 - Helper output is text, so a consumer template must include it correctly, for example through `include` and `nindent`.
