@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One bundle by url. The checksum is a placeholder, the render never downloads the file.
+bundles:
+  - name: gateway-api
+    url: https://example.invalid/experimental-install.yaml
+    sha256: "1111111111111111111111111111111111111111111111111111111111111111"
+    crds:
+      - httproutes.gateway.networking.k8s.io
+image: registry.example/kubectl:1

@@ -1,0 +1,216 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: install-crds
+templates:
+  - install.yaml
+  - bundles.yaml
+  - rbac.yaml
+release:
+  name: crds-gateway-api
+  namespace: gateway-api
+tests:
+  - it: downloads the bundle and verifies its checksum before applying
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/experimental-install.yaml
+          sha256: 1111111111111111111111111111111111111111111111111111111111111111
+          crds:
+            - httproutes.gateway.networking.k8s.io
+    asserts:
+      - isKind:
+          of: Job
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: apply-gateway-api
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: sha256sum -c -
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: kubectl apply --server-side --force-conflicts
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: SHA256
+            value: "1111111111111111111111111111111111111111111111111111111111111111"
+
+  - it: waits for every CRD the bundles declare
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/b.yaml
+          sha256: ab
+          crds:
+            - httproutes.gateway.networking.k8s.io
+            - gateways.gateway.networking.k8s.io
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: crd/httproutes.gateway.networking.k8s.io
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: crd/gateways.gateway.networking.k8s.io
+      - contains:
+          path: spec.template.spec.containers[0].command
+          content: --for=condition=Established
+
+  - it: carries a bundle in a ConfigMap when it has no url
+    template: bundles.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: cilium
+          gzip: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+          crds:
+            - ciliumnetworkpolicies.cilium.io
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: binaryData["cilium.yaml.gz"]
+          value: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+
+  - it: applies a carried bundle from the mount and needs no network
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: cilium
+          gzip: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+          crds:
+            - ciliumnetworkpolicies.cilium.io
+    asserts:
+      - matchRegex:
+          path: spec.template.spec.initContainers[0].command[2]
+          pattern: gunzip -c /bundles/cilium.yaml.gz
+      - notContains:
+          path: spec.template.spec.initContainers[0].command
+          content: wget
+          any: true
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: bundles
+            configMap:
+              name: crds-gateway-api-bundles
+
+  - it: talks to the API server directly when it runs before the CNI
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      hostNetwork: true
+      apiServer: 10.0.0.1:6443
+      tolerations:
+        - operator: Exists
+      bundles:
+        - name: cilium
+          gzip: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+          crds:
+            - ciliumnetworkpolicies.cilium.io
+    asserts:
+      - equal:
+          path: spec.template.spec.hostNetwork
+          value: true
+      - equal:
+          path: spec.template.spec.dnsPolicy
+          value: Default
+      - contains:
+          path: spec.template.spec.initContainers[0].env
+          content:
+            name: KUBERNETES_SERVICE_HOST
+            value: 10.0.0.1
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: KUBERNETES_SERVICE_PORT
+            value: "6443"
+
+  - it: leaves env out when there is nothing to set
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: cilium
+          gzip: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+          crds:
+            - ciliumnetworkpolicies.cilium.io
+    asserts:
+      - isNull:
+          path: spec.template.spec.containers[0].env
+
+  - it: names the Job after what it installs, so an upgrade creates a new one
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/v1.2.0/b.yaml
+          sha256: ab
+          crds:
+            - httproutes.gateway.networking.k8s.io
+    asserts:
+      - matchRegex:
+          path: metadata.name
+          pattern: ^crds-gateway-api-[0-9a-f]{10}$
+
+  - it: refuses a bundle that carries both a url and a gzip
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/b.yaml
+          sha256: ab
+          gzip: H4sIAAAAAAAAA0tMLMovLuECAJ6SZ0YJAAAA
+          crds:
+            - httproutes.gateway.networking.k8s.io
+    asserts:
+      - failedTemplate:
+          errorMessage: bundle gateway-api has both url and gzip
+
+  - it: refuses a bundle that lists no CRDs
+    template: install.yaml
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/b.yaml
+          sha256: ab
+    asserts:
+      - failedTemplate:
+          errorMessage: every bundle has to list the crds it defines
+
+  - it: grants nothing but CRDs
+    template: rbac.yaml
+    documentIndex: 1
+    set:
+      image: registry.example/kubectl:1
+      bundles:
+        - name: gateway-api
+          url: https://example.invalid/b.yaml
+          sha256: ab
+          crds:
+            - httproutes.gateway.networking.k8s.io
+    asserts:
+      - isKind:
+          of: ClusterRole
+      - equal:
+          path: rules[0].apiGroups
+          value:
+            - apiextensions.k8s.io
+      - equal:
+          path: rules[0].resources
+          value:
+            - customresourcedefinitions
+      - lengthEqual:
+          path: rules
+          count: 1
+      - notContains:
+          path: rules[0].verbs
+          content: delete
