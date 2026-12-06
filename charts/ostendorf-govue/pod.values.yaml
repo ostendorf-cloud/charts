@@ -1,0 +1,25 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The pod basis. A chart copies this block into its own values.yaml. No helper reads this file.
+# Resources have no default here: the app chart sets them.
+#
+# govue shuts down within 22 s (2 s drain, 20 s timeout), so the grace period must stay above that.
+terminationGracePeriodSeconds: 30
+
+# The pod level security context. Add runAsUser, runAsGroup or fsGroup where the image needs them.
+podSecurityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+
+# The container level security context. A chart that needs a writable path mounts an emptyDir.
+securityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault

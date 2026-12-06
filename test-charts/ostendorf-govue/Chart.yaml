@@ -1,0 +1,19 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: ostendorf-govue
+description: >-
+  Test chart of the ostendorf-govue library chart. It adopts ostendorf-netpol too, as an app chart
+  does. It is never published.
+type: application
+version: 0.0.0
+appVersion: 0.0.0
+dependencies:
+  - name: ostendorf-govue
+    # Any version, prereleases included, so a release of the library never breaks this path.
+    version: ">=0.0.0-0"
+    repository: file://../../charts/ostendorf-govue
+  - name: ostendorf-netpol
+    version: ">=0.0.0-0"
+    repository: file://../../charts/ostendorf-netpol

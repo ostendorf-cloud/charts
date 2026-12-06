@@ -1,0 +1,36 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+The reference ServiceMonitor of the metrics contract, the same shape as in test-charts/
+ostendorf-netpol. A library chart renders no CRD, so an app chart copies this file and the metrics
+values from charts/ostendorf-govue/metrics.values.yaml. It renders nothing while
+metrics.serviceMonitor.enabled is false.
+
+The ServiceMonitor selects the metrics Service of the chart by the selector labels plus
+app.kubernetes.io/component: metrics, never the main Service, and scrapes the Service port named
+metrics, path /metrics. The chart needs the ServiceMonitor CRD of the Prometheus Operator only while
+the switch is on. The scraper must also pass the NetworkPolicy, see networkpolicy.yaml.
+*/}}
+{{- if .Values.metrics.serviceMonitor.enabled }}
+{{- $sm := .Values.metrics.serviceMonitor }}
+{{- /* The extra labels win over a label of the chart with the same key, so no key renders twice. */}}
+{{- $labels := mergeOverwrite (include "ostendorf-govue.labels" . | fromYaml) ($sm.labels | default dict) }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ include "ostendorf-govue.fullname" . }}
+  labels:
+    {{- toYaml $labels | nindent 4 }}
+spec:
+  selector:
+    matchLabels:
+      {{- include "ostendorf-govue.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
+  endpoints:
+    - port: metrics
+      path: /metrics
+      {{- with $sm.interval }}
+      interval: {{ . | quote }}
+      {{- end }}
+{{- end }}

@@ -1,0 +1,13 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The NetworkPolicy off and the operator pages on with only the required values.
+networkPolicy:
+  enabled: false
+operatorPages: true
+operator:
+  name: Example Operator
+  street: Example Street 1
+  postalCode: "12345"
+  city: Example City
+  email: operator@example.org

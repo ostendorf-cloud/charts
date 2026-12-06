@@ -1,0 +1,35 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ostendorf-govue pod values",
+  "description": "The pod basis. A chart copies the properties into its own values.schema.json.",
+  "type": "object",
+  "properties": {
+    "terminationGracePeriodSeconds": {
+      "type": "integer",
+      "description": "Grace period of the pod. govue shuts down within 22 s, so keep it above that. Default 30.",
+      "minimum": 23
+    },
+    "podSecurityContext": {
+      "type": "object",
+      "description": "The pod level security context, rendered as it is.",
+      "properties": {
+        "runAsNonRoot": { "type": "boolean" },
+        "runAsUser": { "type": "integer", "minimum": 0 },
+        "runAsGroup": { "type": "integer", "minimum": 0 },
+        "fsGroup": { "type": "integer", "minimum": 0 },
+        "seccompProfile": { "type": "object" }
+      }
+    },
+    "securityContext": {
+      "type": "object",
+      "description": "The container level security context, rendered as it is.",
+      "properties": {
+        "runAsNonRoot": { "type": "boolean" },
+        "readOnlyRootFilesystem": { "type": "boolean" },
+        "allowPrivilegeEscalation": { "type": "boolean" },
+        "capabilities": { "type": "object" },
+        "seccompProfile": { "type": "object" }
+      }
+    }
+  }
+}

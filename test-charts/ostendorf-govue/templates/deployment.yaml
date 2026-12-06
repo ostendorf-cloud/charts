@@ -1,0 +1,48 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+How an app chart builds its pod from the helpers: ports, probes, env, security contexts, labels and
+the grace period. The pause image serves no probe, so the probes render only while workload.probes
+is on, a test chart concern. Resources come from the values: the library has no default.
+*/}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ include "ostendorf-govue.fullname" . }}
+  labels:
+    {{- include "ostendorf-govue.labels" . | nindent 4 }}
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      {{- include "ostendorf-govue.selectorLabels" . | nindent 6 }}
+  template:
+    metadata:
+      labels:
+        {{- include "ostendorf-govue.labels" . | nindent 8 }}
+    spec:
+      automountServiceAccountToken: false
+      terminationGracePeriodSeconds: {{ .Values.terminationGracePeriodSeconds }}
+      securityContext:
+        {{- include "ostendorf-govue.podSecurityContext" . | nindent 8 }}
+      containers:
+        - name: app
+          image: {{ printf "%s:%s" .Values.image.repository .Values.image.tag | quote }}
+          ports:
+            {{- include "ostendorf-govue.containerPorts" . | nindent 12 }}
+          env:
+            {{- /* The shared env first, then the env of the app, here one entry of the chart. */}}
+            {{- $env := include "ostendorf-govue.env" . | fromYamlArray }}
+            {{- $env = append $env (dict "name" "EXAMPLE_APP_SETTING" "value" "demo") }}
+            {{- toYaml $env | nindent 12 }}
+          {{- if .Values.workload.probes }}
+          livenessProbe:
+            {{- include "ostendorf-govue.livenessProbe" . | nindent 12 }}
+          readinessProbe:
+            {{- include "ostendorf-govue.readinessProbe" . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            {{- include "ostendorf-govue.securityContext" . | nindent 12 }}
+          resources:
+            {{- toYaml .Values.resources | nindent 12 }}

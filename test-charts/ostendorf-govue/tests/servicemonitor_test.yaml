@@ -1,0 +1,141 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The reference ServiceMonitor, which an app chart copies. It is not a helper. The cases pin the
+# contract with the metrics Service: the selector is a subset of the labels of the metrics Service
+# and not of the labels of the main Service.
+suite: reference ServiceMonitor
+templates:
+  - templates/servicemonitor.yaml
+  - templates/service.yaml
+  - templates/service-metrics.yaml
+tests:
+  - it: renders nothing by default
+    template: templates/servicemonitor.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders nothing while the switch is off, whatever the other values say
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: false
+          interval: 15s
+          labels:
+            release: prometheus
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders one ServiceMonitor for the port metrics and the path /metrics once it is on
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: ServiceMonitor
+      - isAPIVersion:
+          of: monitoring.coreos.com/v1
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-govue
+      - notExists:
+          path: metadata.namespace
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: metrics
+              path: /metrics
+
+  - it: selects the metrics Service by the selector labels plus the component metrics
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/component: metrics
+
+  - it: does not select the main Service, because it has no component label
+    template: templates/service.yaml
+    asserts:
+      - notExists:
+          path: metadata.labels["app.kubernetes.io/component"]
+
+  - it: finds the metrics Service by every label of the selector
+    template: templates/service-metrics.yaml
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: ostendorf-govue
+      - equal:
+          path: metadata.labels["app.kubernetes.io/instance"]
+          value: RELEASE-NAME
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: metrics
+
+  - it: leaves the interval out while it is empty
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+    asserts:
+      - notExists:
+          path: spec.endpoints[0].interval
+
+  - it: sets the interval of the endpoint
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+          interval: 30s
+    asserts:
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: metrics
+              path: /metrics
+              interval: 30s
+
+  - it: adds extra labels to the labels of the chart
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+          labels:
+            release: prometheus
+    asserts:
+      - equal:
+          path: metadata.labels.release
+          value: prometheus
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: ostendorf-govue
+
+  - it: lets an extra label replace a label of the chart without rendering the key twice
+    template: templates/servicemonitor.yaml
+    set:
+      metrics:
+        serviceMonitor:
+          enabled: true
+          labels:
+            app.kubernetes.io/managed-by: custom
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/managed-by"]
+          value: custom

@@ -1,0 +1,25 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The shared port and probe values. A chart copies this block into its own values.yaml. No helper
+# reads this file: Helm would merge a values.yaml of the library into every consumer, so the
+# defaults live here. The metrics port, service.metricsPort, is in metrics.values.yaml.
+#
+# The main listener, the ADDR of the app. Named http on the container and on the main Service.
+service:
+  port: 8080
+
+# The probes. govue serves /healthz and /readyz on the metrics listener, so both probes use the
+# container port named metrics. The path and the port are fixed by the helpers. The other keys of
+# a probe are passed on as they are, so any probe field of Kubernetes is allowed.
+probes:
+  liveness:
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    timeoutSeconds: 1
+    failureThreshold: 3
+  readiness:
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3

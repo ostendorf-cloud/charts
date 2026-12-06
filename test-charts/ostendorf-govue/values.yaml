@@ -1,0 +1,101 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# A stand-in for an app chart that adopts ostendorf-govue. The blocks below are copied from the
+# <topic>.values.yaml files of charts/ostendorf-govue, and the networkPolicy block from
+# charts/ostendorf-netpol/networkpolicy.values.yaml. Its pod does nothing: the chart exists so the
+# library renders, lints, unit tests and installs.
+
+image:
+  repository: registry.k8s.io/pause
+  tag: "3.10"
+
+# Test chart only. The pause image serves no probe, so an installation with probes never becomes
+# ready. The unit tests switch the probes on, the ci sets leave them off.
+workload:
+  probes: false
+
+# The app chart sets the resources, the library has no default.
+resources:
+  requests:
+    cpu: 10m
+    memory: 8Mi
+  limits:
+    memory: 16Mi
+
+# service.values.yaml and metrics.values.yaml
+service:
+  port: 8080
+  metricsPort: 9090
+probes:
+  liveness:
+    initialDelaySeconds: 0
+    periodSeconds: 10
+    timeoutSeconds: 1
+    failureThreshold: 3
+  readiness:
+    initialDelaySeconds: 0
+    periodSeconds: 5
+    timeoutSeconds: 1
+    failureThreshold: 3
+metrics:
+  serviceMonitor:
+    enabled: false
+    interval: ""
+    labels: {}
+
+# env.values.yaml
+logLevel: info
+trustedProxies: ""
+operatorPages: false
+operator:
+  name: ""
+  street: ""
+  postalCode: ""
+  city: ""
+  email: ""
+  country: ""
+  phone: ""
+  representative: ""
+  register: ""
+  vatId: ""
+  contentResponsible: ""
+  dataProtection: ""
+
+# pod.values.yaml. The pause image needs a numeric user for runAsNonRoot.
+terminationGracePeriodSeconds: 30
+podSecurityContext:
+  runAsNonRoot: true
+  runAsUser: 65534
+  runAsGroup: 65534
+  seccompProfile:
+    type: RuntimeDefault
+securityContext:
+  runAsNonRoot: true
+  readOnlyRootFilesystem: true
+  allowPrivilegeEscalation: false
+  capabilities:
+    drop:
+      - ALL
+  seccompProfile:
+    type: RuntimeDefault
+
+# networkpolicy.values.yaml of ostendorf-netpol. The app has no egress target, so the policy holds
+# the DNS rule only. The ingress rules are the http port and the metrics port for the scraper.
+networkPolicy:
+  enabled: true
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+  scraper:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+  extraIngress: []
+  extraEgress: []

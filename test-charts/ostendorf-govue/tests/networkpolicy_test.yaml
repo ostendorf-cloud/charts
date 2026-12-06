@@ -1,0 +1,64 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The adoption of ostendorf-netpol next to ostendorf-govue: the policy selects the pods by the govue
+# selector labels and opens the ports of the govue values, the metrics port for the scraper only.
+suite: adoption with ostendorf-netpol
+templates:
+  - templates/networkpolicy.yaml
+tests:
+  - it: selects the pods by the selector labels of the govue helpers
+    asserts:
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+
+  - it: opens the http port to any source and the metrics port to the scraper only
+    asserts:
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - protocol: TCP
+                  port: 8080
+            - from:
+                - namespaceSelector:
+                    matchLabels:
+                      kubernetes.io/metadata.name: monitoring
+              ports:
+                - protocol: TCP
+                  port: 9090
+
+  - it: follows the ports of the values
+    set:
+      service:
+        port: 8000
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.ingress[0].ports[0].port
+          value: 8000
+      - equal:
+          path: spec.ingress[1].ports[0].port
+          value: 9100
+
+  - it: renders nothing while the policy is off
+    set:
+      networkPolicy:
+        enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: fails with an empty scraper peer list, so the metrics port never opens to every source
+    set:
+      networkPolicy:
+        scraper:
+          from: []
+    asserts:
+      - failedTemplate:
+          errorPattern: networkPolicy.scraper.from must name the scraper

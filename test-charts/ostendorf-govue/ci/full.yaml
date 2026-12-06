@@ -1,0 +1,26 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every shared value set: another pair of ports, trusted proxies, the operator pages with the
+# required and the optional operator values, and a longer grace period. The ServiceMonitor stays
+# off: kind has no CRD for it. Probes stay off too, see workload.probes in values.yaml.
+service:
+  port: 8000
+  metricsPort: 9091
+logLevel: debug
+trustedProxies: 10.0.0.0/8,192.168.0.0/16
+operatorPages: true
+operator:
+  name: Example Operator
+  street: Example Street 1
+  postalCode: "12345"
+  city: Example City
+  email: operator@example.org
+  country: DE
+  phone: "+49 30 0000000"
+  representative: Jane Doe
+  register: HRB 0
+  vatId: DE000000000
+  contentResponsible: John Doe
+  dataProtection: privacy@example.org
+terminationGracePeriodSeconds: 45
