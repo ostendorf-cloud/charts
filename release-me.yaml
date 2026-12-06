@@ -82,3 +82,8 @@ components:
     files:
       - path: charts/longhorn-backups/Chart.yaml
         updater: helm
+  manifests:
+    path: charts/manifests
+    files:
+      - path: charts/manifests/Chart.yaml
+        updater: helm
