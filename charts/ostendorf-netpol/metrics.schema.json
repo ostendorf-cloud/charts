@@ -6,11 +6,11 @@
   "properties": {
     "metrics": {
       "type": "object",
-      "description": "Scraping of the admin port.",
+      "description": "Scraping of the metrics port.",
       "properties": {
         "serviceMonitor": {
           "type": "object",
-          "description": "A ServiceMonitor for the port admin and the path /metrics. Off by default.",
+          "description": "A ServiceMonitor for the port metrics and the path /metrics. Off by default.",
           "properties": {
             "enabled": { "type": "boolean" },
             "interval": {

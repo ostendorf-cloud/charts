@@ -7,9 +7,9 @@ application chart copies this file and the metrics values from charts/ostendorf-
 metrics.values.yaml, and renames the helpers to its own. It renders nothing while
 metrics.serviceMonitor.enabled is false.
 
-The ServiceMonitor selects the Service of the chart by its selector labels and scrapes the Service
-port named admin, path /metrics. The Service of a real chart names that port admin, as the
-admin container port is. The chart needs the ServiceMonitor CRD of the Prometheus Operator only
+The ServiceMonitor selects the metrics Service of the chart by its selector labels plus
+app.kubernetes.io/component: metrics and scrapes the Service port named metrics, path /metrics.
+See service-metrics.yaml for that Service. The chart needs the ServiceMonitor CRD of the Prometheus Operator only
 while the switch is on. The scraper must also pass the NetworkPolicy, see the scraperRule helper.
 */}}
 {{- if .Values.metrics.serviceMonitor.enabled }}
@@ -26,8 +26,9 @@ spec:
   selector:
     matchLabels:
       {{- include "netpol-test.selectorLabels" . | nindent 6 }}
+      app.kubernetes.io/component: metrics
   endpoints:
-    - port: admin
+    - port: metrics
       path: /metrics
       {{- with $sm.interval }}
       interval: {{ . | quote }}

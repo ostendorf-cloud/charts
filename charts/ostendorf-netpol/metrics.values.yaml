@@ -4,8 +4,10 @@
 # The shared metrics values. A chart copies this block into its own values.yaml. No helper reads
 # this file: a ServiceMonitor is a CRD object, and a library chart renders no CRD. The shape of
 # the object is the reference template test-charts/ostendorf-netpol/templates/servicemonitor.yaml,
-# which a chart copies next to these values. The endpoint is fixed: the Service port named admin,
-# path /metrics.
+# which a chart copies next to these values. The endpoint is fixed: the port named metrics of the
+# own ClusterIP Service <fullname>-metrics, path /metrics. The ServiceMonitor selects that Service
+# by the selector labels of the chart plus app.kubernetes.io/component: metrics. The metrics port
+# is 9090.
 #
 # A ServiceMonitor for the Prometheus Operator. Off by default, because the CRD must exist.
 metrics:
