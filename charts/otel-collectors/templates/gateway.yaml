@@ -1,0 +1,358 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The one writer to the backends (ADR 47, ADR 48). Three receivers, because what
+may be added to telemetry depends on where it came from:
+
+- otlp, 4317 and 4318: applications in the cluster. k8s_attributes finds the
+  sending pod by its address, and service.name follows the semantic
+  conventions where the application set none.
+- otlp/internal, 4417: the node, metrics and cluster collectors, which set
+  every attribute themselves. The connection is theirs, not the telemetry's.
+- otlp/external: writes from outside through vmauth. Passed on as sent.
+
+Every signal goes to one exporter per backend instance, each with its own
+persistent queue on the pod's longhorn-local volume: an instance that is down
+fills its queue while the other keeps receiving, and gets the backlog when it
+returns.
+
+deviceLogs.devices adds one syslog receiver per device outside the cluster,
+each on its own UDP port (ADR 72): every line to the logs backends, named after
+the device by the port it came in on. A device with dns set also has its DNS
+lines parsed and counted into metrics (ADR 71), see "device logs" below.
+*/ -}}
+{{- $backends := .Values.gateway.backends }}
+{{- $devices := .Values.gateway.deviceLogs.devices }}
+{{- $dnsDevices := list }}
+{{- $ports := list }}
+{{- range $name, $device := $devices }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $name) }}
+{{- fail (printf "gateway.deviceLogs.devices key %q is no DNS label such as router-1" $name) }}
+{{- end }}
+{{- if or (lt (int $device.port) 1024) (gt (int $device.port) 65535) }}
+{{- fail (printf "gateway.deviceLogs.devices.%s.port is an unprivileged UDP port, the gateway runs as non root" $name) }}
+{{- end }}
+{{- if has (int $device.port) $ports }}
+{{- fail (printf "gateway.deviceLogs.devices.%s.port is taken by another device; the port names the device" $name) }}
+{{- end }}
+{{- $ports = append $ports (int $device.port) }}
+{{- if $device.dns }}
+{{- $dnsDevices = append $dnsDevices $name }}
+{{- end }}
+{{- end }}
+{{- $signals := list "metrics" "logs" "traces" }}
+{{- $exportersBySignal := dict }}
+{{- range $signal := $signals }}
+{{- if lt (len (index $backends $signal)) 1 }}
+{{- fail (printf "gateway.backends.%s needs at least one backend URL" $signal) }}
+{{- end }}
+{{- $exporters := list }}
+{{- range $index, $url := index $backends $signal }}
+{{- $exporters = append $exporters (printf "otlp_http/%s-%d" $signal $index) }}
+{{- end }}
+{{- $_ := set $exportersBySignal $signal $exporters }}
+{{- end }}
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: gateway
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+spec:
+  mode: statefulset
+  replicas: {{ int .Values.replicas }}
+  image: {{ include "otel-collectors.image" . | quote }}
+  serviceAccount: otel-gateway
+  podSecurityContext:
+    runAsNonRoot: true
+    runAsUser: 10001
+    runAsGroup: 10001
+    fsGroup: 10001
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: opentelemetry-collector
+              app.kubernetes.io/instance: {{ .Release.Namespace }}.gateway
+  volumeClaimTemplates:
+    - metadata:
+        name: queue
+      spec:
+        storageClassName: {{ required "storageClass is required" .Values.storageClass | quote }}
+        accessModes:
+          - ReadWriteOnce
+        resources:
+          requests:
+            storage: {{ required "gateway.queueSize is required" .Values.gateway.queueSize | quote }}
+  volumeMounts:
+    - name: queue
+      mountPath: /var/lib/otelcol/queue
+  {{- if $dnsDevices }}
+  # Tells the two pods' DNS counters apart, see "device logs".
+  env:
+    - name: OTEL_GATEWAY_POD
+      valueFrom:
+        fieldRef:
+          fieldPath: metadata.name
+  {{- end }}
+  observability:
+    metrics:
+      enableMetrics: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    limits:
+      memory: 1Gi
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      # fsync: a node reboot without it left a corrupt bbolt file, and the
+      # gateway panicked on start until its queue volume was dropped.
+      file_storage/queue:
+        directory: /var/lib/otelcol/queue
+        create_directory: true
+        fsync: true
+
+    # 32 MiB instead of gRPC's 4: a batch of 5000 kube-state-metrics series with
+    # all their attributes can pass 4 MiB, and a refused message is dropped
+    # whole.
+    receivers:
+      otlp:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4317
+            max_recv_msg_size_mib: 32
+          http:
+            endpoint: 0.0.0.0:4318
+      otlp/internal:
+        protocols:
+          grpc:
+            endpoint: 0.0.0.0:4417
+            max_recv_msg_size_mib: 32
+      otlp/external:
+        protocols:
+          http:
+            endpoint: 0.0.0.0:{{ int .Values.gateway.externalPort }}
+{{- range $name, $device := $devices }}
+      # Raw syslog lines, the header unparsed: RouterOS' and TrueNAS' differ,
+      # and the statements below find what they need anywhere in the line.
+      udplog/{{ $name }}:
+        listen_address: 0.0.0.0:{{ int $device.port }}
+{{- end }}
+
+    processors:
+      memory_limiter:
+        {{- include "otel-collectors.memoryLimiter" . | nindent 8 }}
+
+      k8s_attributes:
+        auth_type: serviceAccount
+        passthrough: false
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.ip
+          - sources:
+              - from: connection
+        extract:
+          {{- include "otel-collectors.k8sAttributesExtract" . | nindent 10 }}
+
+      transform/service-name:
+        error_mode: ignore
+        log_statements:
+          {{- include "otel-collectors.serviceNameStatements" . | nindent 10 }}
+        metric_statements:
+          {{- include "otel-collectors.serviceNameStatements" . | nindent 10 }}
+        trace_statements:
+          {{- include "otel-collectors.serviceNameStatements" . | nindent 10 }}
+
+      resource/cluster:
+        attributes:
+          - key: k8s.cluster.name
+            value: {{ required "clusterName is required" .Values.clusterName | quote }}
+            action: upsert
+{{- if $devices }}
+
+      # --- device logs (ADR 72) ------------------------------------------------
+      #
+      # One receiver per device, so the port names the device: the
+      # LoadBalancer hides the sender's address, and the syslog headers of
+      # RouterOS and TrueNAS do not agree on a hostname field. device is the
+      # metrics' label for the same device (ADR 57).
+{{- range $name, $device := $devices }}
+      resource/device-{{ $name }}:
+        attributes:
+          - key: service.name
+            value: {{ $name | quote }}
+            action: upsert
+          - key: host.name
+            value: {{ $name | quote }}
+            action: upsert
+          - key: device
+            value: {{ $name | quote }}
+            action: upsert
+{{- end }}
+
+      # The severity from the syslog priority, <PRI> = facility * 8 + severity.
+      transform/syslog:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - 'merge_maps(cache, ExtractPatterns(body, "^<(?P<pri>[0-9]{1,3})>"), "upsert") where IsMatch(body, "^<[0-9]{1,3}>")'
+              - 'set(cache["severity"], Int(cache["pri"]) - (Int(cache["pri"]) / 8) * 8) where cache["pri"] != nil'
+              - 'set(severity_number, SEVERITY_NUMBER_FATAL) where cache["severity"] != nil and cache["severity"] <= 2'
+              - 'set(severity_text, "critical") where cache["severity"] != nil and cache["severity"] <= 2'
+              - 'set(severity_number, SEVERITY_NUMBER_ERROR) where cache["severity"] == 3'
+              - 'set(severity_text, "error") where cache["severity"] == 3'
+              - 'set(severity_number, SEVERITY_NUMBER_WARN) where cache["severity"] == 4'
+              - 'set(severity_text, "warning") where cache["severity"] == 4'
+              - 'set(severity_number, SEVERITY_NUMBER_INFO) where cache["severity"] == 5 or cache["severity"] == 6'
+              - 'set(severity_text, "info") where cache["severity"] == 5 or cache["severity"] == 6'
+              - 'set(severity_number, SEVERITY_NUMBER_DEBUG) where cache["severity"] == 7'
+              - 'set(severity_text, "debug") where cache["severity"] == 7'
+{{- end }}
+{{- if $dnsDevices }}
+
+      # --- DNS (ADR 71) ------------------------------------------------------
+      #
+      # RouterOS writes two lines per DNS query, joined by its #<id>:
+      #   dns query from 10.10.30.238: #2107712 example.com. A
+      #   dns done query: #2107712 example.com. 93.184.215.14
+      # The second names the answer, "dns name does not exist",
+      # "dns name exists, but no appropriate record" (NODATA, the bulk of the
+      # answers: every AAAA and HTTPS query for an A only name), or an error;
+      # an adlist hit answers 0.0.0.0 (or :: for AAAA). The client is only on
+      # the first, so blocked queries per client come from the logs, joined
+      # by dns.id; the metrics count queries per client and answers per
+      # result.
+      transform/dns:
+        error_mode: ignore
+        log_statements:
+          - context: log
+            statements:
+              - 'merge_maps(cache, ExtractPatterns(body, "query from (?P<client>[^ ]+): #(?P<query_id>[0-9]+) (?P<query_name>[^ ]+) (?P<query_type>[^ ]+)\\s*$"), "upsert") where IsMatch(body, "query from [^ ]+: #[0-9]+ ")'
+              - 'set(attributes["dns.event"], "query") where cache["query_id"] != nil'
+              - 'set(attributes["dns.id"], cache["query_id"]) where cache["query_id"] != nil'
+              - 'set(attributes["client.address"], cache["client"]) where cache["query_id"] != nil'
+              - 'set(attributes["dns.question.name"], cache["query_name"]) where cache["query_id"] != nil'
+              - 'set(attributes["dns.question.type"], cache["query_type"]) where cache["query_id"] != nil'
+              - 'merge_maps(cache, ExtractPatterns(body, "done query: #(?P<answer_id>[0-9]+) (?P<rest>.+?)\\s*$"), "upsert") where IsMatch(body, "done query: #[0-9]+ ")'
+              - 'set(attributes["dns.event"], "answer") where cache["answer_id"] != nil'
+              - 'set(attributes["dns.id"], cache["answer_id"]) where cache["answer_id"] != nil'
+              # A name is any first word with a dot in it: the trailing dot is
+              # only on a client's query, the router's own lookups log
+              # "api.cloudflare.com 104.19.192.177". The error texts all start
+              # with the dotless "dns", so they never match as a name.
+              - 'merge_maps(cache, ExtractPatterns(cache["rest"], "^(?P<answer_name>[^ ]*\\.[^ ]*) (?P<answer>.+)$"), "upsert") where cache["answer_id"] != nil and IsMatch(cache["rest"], "^[^ ]*\\.[^ ]* ")'
+              # A type RouterOS prints no data for (NS, SOA, WKS, HINFO) logs
+              # the name alone. It resolved, so it counts as an answer.
+              - 'merge_maps(cache, ExtractPatterns(cache["rest"], "^(?P<answer_name>[^ ]*\\.[^ ]*)$"), "upsert") where cache["answer_id"] != nil and IsMatch(cache["rest"], "^[^ ]*\\.[^ ]*$")'
+              - 'set(attributes["dns.question.name"], cache["answer_name"]) where cache["answer_name"] != nil'
+              - 'set(attributes["dns.answer"], cache["answer"]) where cache["answer"] != nil'
+              - 'set(attributes["dns.result"], "nxdomain") where cache["answer_id"] != nil and cache["rest"] == "dns name does not exist"'
+              - 'set(attributes["dns.result"], "nodata") where cache["answer_id"] != nil and cache["rest"] == "dns name exists, but no appropriate record"'
+              - 'set(attributes["dns.result"], "blocked") where cache["answer"] == "0.0.0.0" or cache["answer"] == "::"'
+              - 'set(attributes["dns.result"], "answer") where cache["answer_name"] != nil and attributes["dns.result"] == nil'
+              - 'set(attributes["dns.result"], "other") where cache["answer_id"] != nil and attributes["dns.result"] == nil'
+              - 'set(attributes["dns.error"], cache["rest"]) where attributes["dns.result"] == "other"'
+              - 'replace_pattern(attributes["dns.question.name"], "\\.$", "") where attributes["dns.question.name"] != nil'
+
+      # The counts are deltas; VictoriaMetrics wants counters. Each pod counts
+      # what reached it, k8s.pod.name keeps the two series apart.
+      resource/gateway-pod:
+        attributes:
+          - key: k8s.pod.name
+            value: ${env:OTEL_GATEWAY_POD}
+            action: upsert
+      deltatocumulative: {}
+{{- end }}
+{{- if $dnsDevices }}
+
+    connectors:
+      count/dns:
+        logs:
+          dns.queries:
+            description: DNS queries the router received, per client and record type.
+            conditions:
+              - 'attributes["dns.event"] == "query"'
+            attributes:
+              - key: client.address
+              - key: dns.question.type
+          dns.answers:
+            description: DNS answers the router sent, per result (answer, blocked, nxdomain, other).
+            conditions:
+              - 'attributes["dns.event"] == "answer"'
+            attributes:
+              - key: dns.result
+{{- end }}
+
+    exporters:
+{{- range $signal := $signals }}
+{{- range $index, $url := index $backends $signal }}
+      otlp_http/{{ $signal }}-{{ $index }}:
+        {{ $signal }}_endpoint: {{ $url | quote }}
+        compression: gzip
+{{- if eq $signal "logs" }}
+        # Streams per source (ADR 48), instead of one per distinct set of
+        # resource attributes.
+        headers:
+          VL-Stream-Fields: service.name,k8s.namespace.name,k8s.pod.name,k8s.container.name,k8s.node.name
+{{- end }}
+        sending_queue:
+          enabled: true
+          storage: file_storage/queue
+          queue_size: 50000
+          batch:
+            {{- include "otel-collectors.batch" $ | nindent 12 }}
+        # Retried for as long as the queue holds it, not five minutes.
+        retry_on_failure:
+          enabled: true
+          max_elapsed_time: 0
+{{- end }}
+{{- end }}
+
+    service:
+      extensions: [health_check, file_storage/queue]
+      telemetry:
+        {{- include "otel-collectors.telemetry" . | nindent 8 }}
+      pipelines:
+{{- range $signal := $signals }}
+{{- $exporters := index $exportersBySignal $signal }}
+        {{ $signal }}/apps:
+          receivers: [otlp]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, resource/cluster]
+          exporters: [{{ join ", " $exporters }}]
+        {{ $signal }}/forwarded:
+          receivers: [otlp/internal, otlp/external]
+          processors: [memory_limiter]
+          exporters: [{{ join ", " $exporters }}]
+{{- end }}
+{{- range $name, $device := $devices }}
+        logs/device-{{ $name }}:
+          receivers: [udplog/{{ $name }}]
+          processors: [memory_limiter, resource/device-{{ $name }}, transform/syslog{{ if $device.dns }}, transform/dns{{ end }}]
+          exporters: [{{ join ", " (index $exportersBySignal "logs") }}{{ if $device.dns }}, count/dns{{ end }}]
+{{- end }}
+{{- if $dnsDevices }}
+        metrics/dns:
+          receivers: [count/dns]
+          processors: [memory_limiter, resource/gateway-pod, deltatocumulative]
+          exporters: [{{ join ", " (index $exportersBySignal "metrics") }}]
+{{- end }}

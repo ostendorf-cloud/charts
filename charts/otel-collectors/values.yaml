@@ -1,0 +1,57 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every collector of the cluster as OpenTelemetryCollector resources of the
+# OpenTelemetry Operator (ADR 48):
+#
+# - node, a DaemonSet on the host network: pod logs, Talos service and kernel
+#   logs, kubelet stats.
+# - metrics, a StatefulSet with the Target Allocator: every ServiceMonitor,
+#   PodMonitor and ScrapeConfig, plus kubelet, cAdvisor, the API server, the
+#   scheduler, the controller manager and etcd.
+# - cluster, one replica: cluster metrics and Kubernetes events, which more
+#   than one would report twice.
+# - gateway, a StatefulSet: OTLP from applications, the three collectors above
+#   and, through vmauth, from outside; the one writer to the backends, with a
+#   persistent queue per backend instance.
+
+# The collector image, contrib distribution, tag included.
+image: ""
+
+# k8s.cluster.name on everything.
+clusterName: ""
+
+# longhorn-local, for the gateway's queue volumes.
+storageClass: ""
+
+# metrics, gateway and Target Allocator replicas, one per node at most.
+replicas: 2
+
+# Where Talos sends service and kernel logs, on 127.0.0.1 of every node. Must
+# match telemetry in the talos module.
+talos:
+  logsPort: 6050
+  kmsgPort: 6051
+
+gateway:
+  # The receiver vmauth forwards OTLP writes from outside to. Must match the
+  # victoria-stack release.
+  externalPort: 4319
+  # The persistent queue per gateway pod. Holds what an unreachable backend
+  # instance has not taken yet.
+  queueSize: ""
+  # Full OTLP URLs of every backend instance, per signal. One exporter each.
+  backends:
+    metrics: []
+    logs: []
+    traces: []
+  # Syslog over UDP from the devices outside the cluster (ADR 72), on one
+  # LoadBalancer: name: { port, dns }. The port names the device, its name
+  # becomes service.name, host.name and device of every line; with dns the
+  # router's DNS lines are also counted into metrics (ADR 71). Each port must
+  # match the device module's log target. Off while devices is empty.
+  deviceLogs:
+    loadBalancerIP: ""
+    devices: {}
+
+chartChecksum: ""

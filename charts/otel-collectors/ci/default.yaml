@@ -1,0 +1,22 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# One backend instance per signal and one device sending syslog.
+image: ghcr.io/open-telemetry/opentelemetry-collector-releases/opentelemetry-collector-contrib:0.120.0
+clusterName: demo
+storageClass: longhorn-local
+gateway:
+  queueSize: 5Gi
+  backends:
+    metrics:
+      - http://vmsingle-a.monitoring.svc:8428/opentelemetry
+    logs:
+      - http://vlsingle-a.monitoring.svc:9428/insert/opentelemetry
+    traces:
+      - http://vtsingle-a.monitoring.svc:10428/insert/opentelemetry
+  deviceLogs:
+    loadBalancerIP: 192.0.2.30
+    devices:
+      router-1:
+        port: 5514
+        dns: true

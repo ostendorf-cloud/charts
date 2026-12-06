@@ -1,0 +1,222 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One per node, on the host network (ADR 48): Talos sends to 127.0.0.1 only, and
+the pod logs and the kubelet are the node's.
+
+- Pod logs from /var/log/pods, parsed from the CRI format; the path gives
+  namespace, pod, uid and container, k8s_attributes the rest. Its own logs are
+  left out, so an export error cannot feed itself.
+- Talos service logs and kernel logs, json_lines over TCP. service.name is the
+  Talos service, or kernel.
+- kubelet_stats: the semantic convention pod, container, volume and node
+  metrics, next to cAdvisor's (ADR 48).
+
+Runs as root: /var/log/pods is readable by root only. The read positions are
+kept on the node, so a restart neither loses nor repeats lines.
+*/ -}}
+{{- $logsPort := int .Values.talos.logsPort }}
+{{- $kmsgPort := int .Values.talos.kmsgPort }}
+{{- if eq $logsPort $kmsgPort }}
+{{- fail "talos.logsPort and talos.kmsgPort must differ" }}
+{{- end }}
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: node
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+spec:
+  mode: daemonset
+  image: {{ include "otel-collectors.image" . | quote }}
+  serviceAccount: otel-node
+  hostNetwork: true
+  tolerations:
+    - operator: Exists
+  podSecurityContext:
+    runAsUser: 0
+    runAsGroup: 0
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+      add:
+        - DAC_READ_SEARCH
+  env:
+    - name: K8S_NODE_NAME
+      valueFrom:
+        fieldRef:
+          fieldPath: spec.nodeName
+    - name: K8S_NODE_IP
+      valueFrom:
+        fieldRef:
+          fieldPath: status.hostIP
+  volumes:
+    - name: pod-logs
+      hostPath:
+        path: /var/log/pods
+    - name: state
+      hostPath:
+        path: /var/lib/otelcol-node
+        type: DirectoryOrCreate
+  volumeMounts:
+    - name: pod-logs
+      mountPath: /var/log/pods
+      readOnly: true
+    - name: state
+      mountPath: /var/lib/otelcol
+  observability:
+    metrics:
+      enableMetrics: true
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+      file_storage/positions:
+        directory: /var/lib/otelcol
+        create_directory: true
+
+    receivers:
+      file_log:
+        include:
+          - /var/log/pods/*/*/*.log
+        exclude:
+          - /var/log/pods/{{ .Release.Namespace }}_node-collector-*/*/*.log
+        start_at: end
+        include_file_path: true
+        include_file_name: false
+        storage: file_storage/positions
+        operators:
+          - type: container
+            id: container-parser
+
+      tcp_log/talos:
+        listen_address: 127.0.0.1:{{ $logsPort }}
+        operators:
+          - type: json_parser
+            timestamp:
+              parse_from: attributes["talos-time"]
+              layout_type: gotime
+              layout: "2006-01-02T15:04:05.999999999Z07:00"
+            severity:
+              parse_from: attributes["talos-level"]
+          - type: move
+            from: attributes.msg
+            to: body
+          - type: move
+            from: attributes["talos-service"]
+            to: resource["service.name"]
+          - type: remove
+            field: attributes["talos-time"]
+          - type: remove
+            field: attributes["talos-level"]
+
+      tcp_log/kmsg:
+        listen_address: 127.0.0.1:{{ $kmsgPort }}
+        operators:
+          - type: json_parser
+            timestamp:
+              parse_from: attributes["talos-time"]
+              layout_type: gotime
+              layout: "2006-01-02T15:04:05.999999999Z07:00"
+            severity:
+              parse_from: attributes["talos-level"]
+          - type: move
+            from: attributes.msg
+            to: body
+          - type: add
+            field: resource["service.name"]
+            value: kernel
+          - type: remove
+            field: attributes["talos-time"]
+          - type: remove
+            field: attributes["talos-level"]
+
+      kubelet_stats:
+        collection_interval: 30s
+        auth_type: serviceAccount
+        endpoint: https://${env:K8S_NODE_IP}:10250
+        metric_groups: [node, pod, container, volume]
+        k8s_api_config:
+          auth_type: serviceAccount
+
+    processors:
+      memory_limiter:
+        {{- include "otel-collectors.memoryLimiter" . | nindent 8 }}
+
+      # This node's pods only, found by the uid the log path carries.
+      k8s_attributes:
+        auth_type: serviceAccount
+        passthrough: false
+        filter:
+          node_from_env_var: K8S_NODE_NAME
+        pod_association:
+          - sources:
+              - from: resource_attribute
+                name: k8s.pod.uid
+          - sources:
+              - from: resource_attribute
+                name: k8s.namespace.name
+              - from: resource_attribute
+                name: k8s.pod.name
+        extract:
+          {{- include "otel-collectors.k8sAttributesExtract" . | nindent 10 }}
+
+      transform/service-name:
+        error_mode: ignore
+        log_statements:
+          {{- include "otel-collectors.serviceNameStatements" . | nindent 10 }}
+        metric_statements:
+          {{- include "otel-collectors.serviceNameStatements" . | nindent 10 }}
+
+      resource/node:
+        attributes:
+          - key: k8s.node.name
+            value: ${env:K8S_NODE_NAME}
+            action: upsert
+          - key: k8s.cluster.name
+            value: {{ required "clusterName is required" .Values.clusterName | quote }}
+            action: upsert
+
+    exporters:
+      otlp_grpc:
+        endpoint: {{ include "otel-collectors.internalEndpoint" . }}
+        balancer_name: round_robin
+        tls:
+          insecure: true
+        sending_queue:
+          enabled: true
+          batch:
+            {{- include "otel-collectors.batch" . | nindent 12 }}
+        retry_on_failure:
+          enabled: true
+
+    service:
+      extensions: [health_check, file_storage/positions]
+      telemetry:
+        {{- include "otel-collectors.telemetry" . | nindent 8 }}
+      pipelines:
+        logs/pods:
+          receivers: [file_log]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, resource/node]
+          exporters: [otlp_grpc]
+        logs/talos:
+          receivers: [tcp_log/talos, tcp_log/kmsg]
+          processors: [memory_limiter, resource/node]
+          exporters: [otlp_grpc]
+        metrics:
+          receivers: [kubelet_stats]
+          processors: [memory_limiter, k8s_attributes, transform/service-name, resource/node]
+          exporters: [otlp_grpc]

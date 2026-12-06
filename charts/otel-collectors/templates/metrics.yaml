@@ -1,0 +1,314 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Every Prometheus target, spread over the replicas by the Target Allocator
+(ADR 48): the ServiceMonitors, PodMonitors, ScrapeConfigs and Probes of every
+namespace, and the control plane below, which no chart describes.
+
+The job names are the ones the kubernetes, node and etcd mixins select on.
+The scraped series keep their exporter's labels and get the semantic
+convention names next to them; k8s_attributes is never applied here, it would
+name the exporter's pod instead of the object a kube-state-metrics series
+describes.
+
+$$ is a literal $ in collector configuration, which expands ${...} itself.
+*/ -}}
+apiVersion: opentelemetry.io/v1beta1
+kind: OpenTelemetryCollector
+metadata:
+  name: metrics
+  labels:
+    {{- include "otel-collectors.labels" . | nindent 4 }}
+spec:
+  mode: statefulset
+  replicas: {{ int .Values.replicas }}
+  image: {{ include "otel-collectors.image" . | quote }}
+  serviceAccount: otel-metrics
+  podSecurityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop:
+        - ALL
+  affinity:
+    podAntiAffinity:
+      requiredDuringSchedulingIgnoredDuringExecution:
+        - topologyKey: kubernetes.io/hostname
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/component: opentelemetry-collector
+              app.kubernetes.io/instance: {{ .Release.Namespace }}.metrics
+  observability:
+    metrics:
+      enableMetrics: true
+  resources:
+    requests:
+      cpu: 100m
+      memory: 256Mi
+    # The memory limiter refuses scrapes above 55% of the limit (80 minus the
+    # 25 spike). At 1Gi that was 560Mi against about 650Mi in use, and whole
+    # targets went missing (2026-09-30); at 2Gi the same happened against
+    # 1.6-1.7Gi in use as the target count grew (2026-10-28). The request
+    # stays low: no node has the headroom for more.
+    limits:
+      memory: 4Gi
+
+  targetAllocator:
+    enabled: true
+    replicas: {{ int .Values.replicas }}
+    serviceAccount: otel-target-allocator
+    allocationStrategy: consistent-hashing
+    # A ServiceMonitor for the allocator itself (ADR 60): how many targets it
+    # hands out, and to whom.
+    observability:
+      metrics:
+        enableMetrics: true
+    prometheusCR:
+      enabled: true
+      scrapeInterval: 30s
+      serviceMonitorSelector: {}
+      serviceMonitorNamespaceSelector: {}
+      podMonitorSelector: {}
+      podMonitorNamespaceSelector: {}
+      scrapeConfigSelector: {}
+      scrapeConfigNamespaceSelector: {}
+      probeSelector: {}
+      probeNamespaceSelector: {}
+    # 256Mi OOM-killed it on a loop once the target count reached about 150
+    # groups (2026-10-28): it never gets to serve every receiver a target
+    # list before the next restart.
+    resources:
+      requests:
+        cpu: 20m
+        memory: 128Mi
+      limits:
+        memory: 512Mi
+
+  config:
+    extensions:
+      health_check:
+        endpoint: 0.0.0.0:13133
+
+    receivers:
+      prometheus:
+        config:
+          global:
+            scrape_interval: 30s
+          scrape_configs:
+            # kubelet and cAdvisor on every node, verified against the cluster
+            # CA: the kubelets' serving certificates come from it.
+            - job_name: kubelet
+              scheme: https
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            # cAdvisor stamps each value with its cache time, minutes old at
+            # times; VictoriaMetrics reset its rollup cache for every such
+            # sample (TooManyLogs) and vmagent ignores them by default since
+            # v1.93. The scrape time instead.
+            - job_name: cadvisor
+              scheme: https
+              metrics_path: /metrics/cadvisor
+              honor_timestamps: false
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            - job_name: kube-apiserver
+              scheme: https
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                ca_file: /var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              kubernetes_sd_configs:
+                - role: endpoints
+                  namespaces:
+                    names: [default]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpoint_port_name]
+                  regex: kubernetes;https
+                  action: keep
+            # Scheduler and controller manager on the node address (the talos
+            # module's telemetry). Their certificates are self signed, so the
+            # token authenticates and nothing verifies the server.
+            - job_name: kube-scheduler
+              scheme: https
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                insecure_skip_verify: true
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$${1}:10259'
+                  target_label: __address__
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            - job_name: kube-controller-manager
+              scheme: https
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                insecure_skip_verify: true
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$${1}:10257'
+                  target_label: __address__
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+            # CDI. Its own ServiceMonitor reads a token from a Secret, which
+            # the Target Allocator may not; CDI's metrics endpoints accept any
+            # token allowed GET /metrics, which this ServiceAccount has.
+            # namespace and pod are what CDI's own rules match on.
+            - job_name: cdi
+              scheme: https
+              authorization:
+                credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+              tls_config:
+                insecure_skip_verify: true
+              kubernetes_sd_configs:
+                - role: endpointslice
+                  namespaces:
+                    names: [kubevirt]
+              relabel_configs:
+                - source_labels: [__meta_kubernetes_service_name, __meta_kubernetes_endpointslice_port_name]
+                  regex: cdi-prometheus-metrics;metrics
+                  action: keep
+                - source_labels: [__meta_kubernetes_namespace]
+                  target_label: namespace
+                - source_labels: [__meta_kubernetes_pod_name]
+                  target_label: pod
+                - source_labels: [__meta_kubernetes_service_name]
+                  target_label: service
+            # etcd's plain HTTP metrics listener on the node address.
+            - job_name: etcd
+              kubernetes_sd_configs:
+                - role: node
+              relabel_configs:
+                - source_labels: [__address__]
+                  regex: '([^:]+)(?::\d+)?'
+                  replacement: '$${1}:2381'
+                  target_label: __address__
+                - source_labels: [__meta_kubernetes_node_name]
+                  target_label: node
+
+    processors:
+      memory_limiter:
+        {{- include "otel-collectors.memoryLimiter" . | nindent 8 }}
+
+      # Series that only ever feed an operator alert that cannot apply here.
+      # The operators reconcile their rules, so the data goes instead.
+      # - Read only image filesystems always read full; KubeVirt's
+      #   GuestFilesystemAlmostOutOfSpace excludes squashfs but not erofs, the
+      #   HAOS root since 13.0.
+      # - Longhorn's class, the default, has no RWX block and no snapshots, and
+      #   the VMs are pinned by passthrough; without its series
+      #   CDIDefaultStorageClassDegraded yields nothing.
+      filter/inapplicable:
+        error_mode: ignore
+        metrics:
+          datapoint:
+            - 'IsMatch(metric.name, "^kubevirt_vmi_filesystem_") and attributes["file_system_type"] == "erofs"'
+            - 'metric.name == "kubevirt_cdi_storageprofile_info" and attributes["storageclass"] == "longhorn"'
+
+      # Histograms no rule, alert or dashboard reads, about a quarter of all
+      # series (2026-09-30, ADR 64). A Prometheus histogram is one metric here,
+      # its buckets, sum and count go together. Envoy keeps upstream_rq_time,
+      # CloudNativePG's settings max_connections.
+      filter/unread:
+        error_mode: ignore
+        metrics:
+          metric:
+            - 'IsMatch(metric.name, "^(etcd_request_duration_seconds|apiserver_request_duration_seconds|apiserver_watch_events_dispatch_duration_seconds|apiserver_watch_list_duration_seconds|apiserver_storage_list_duration_seconds|apiserver_request_body_size_bytes|apiserver_watch_cache_read_wait_seconds|apiserver_watch_cache_initialization_duration_seconds)$")'
+            - 'IsMatch(metric.name, "^envoy_(sds_update_duration|cluster_upstream_cx_length_ms|cluster_upstream_cx_connect_ms|cluster_upstream_rq_per_cx|cluster_update_duration)$")'
+          datapoint:
+            - 'metric.name == "cnpg_pg_settings_setting" and attributes["name"] != "max_connections"'
+
+      # Stored names equal the exposed ones (ADR 64). VictoriaMetrics appends
+      # _total to every monotonic sum, so a counter exposed without it
+      # (ifHCInOctets, smartctl_device_*) goes as a gauge; rate() does not
+      # care. The receiver names an OpenMetrics info metric after its family,
+      # foo_info arrives as a non monotonic sum foo, and gets its suffix back.
+      # A stateset arrives the same way and would be misnamed; no exporter
+      # here sends one.
+      transform/names:
+        error_mode: ignore
+        metric_statements:
+          - context: metric
+            statements:
+              - convert_sum_to_gauge() where metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic == true and not IsMatch(metric.name, "_total$")
+              - set(metric.name, Concat([metric.name, "_info"], "")) where metric.type == METRIC_DATA_TYPE_SUM and metric.is_monotonic == false and not IsMatch(metric.name, "_info$")
+
+      # The semantic convention names next to the Prometheus ones (ADR 48),
+      # and job and instance back as labels: the prometheus receiver moves them
+      # into service.name and service.instance.id, the mixins select on them.
+      transform/semconv:
+        error_mode: ignore
+        metric_statements:
+          - context: datapoint
+            statements:
+              - set(attributes["k8s.namespace.name"], attributes["namespace"]) where attributes["namespace"] != nil
+              - set(attributes["k8s.pod.name"], attributes["pod"]) where attributes["pod"] != nil
+              - set(attributes["k8s.container.name"], attributes["container"]) where attributes["container"] != nil
+              - set(attributes["k8s.node.name"], attributes["node"]) where attributes["node"] != nil
+              - set(attributes["job"], resource.attributes["service.name"]) where resource.attributes["service.name"] != nil
+              - set(attributes["instance"], resource.attributes["service.instance.id"]) where resource.attributes["service.instance.id"] != nil
+
+      # The receiver's target address attributes would become labels on every
+      # series; instance already says it.
+      resource/scrape:
+        attributes:
+          - key: server.address
+            action: delete
+          - key: server.port
+            action: delete
+          - key: url.scheme
+            action: delete
+          - key: k8s.cluster.name
+            value: {{ required "clusterName is required" .Values.clusterName | quote }}
+            action: upsert
+
+    exporters:
+      otlp_grpc:
+        endpoint: {{ include "otel-collectors.internalEndpoint" . }}
+        balancer_name: round_robin
+        tls:
+          insecure: true
+        sending_queue:
+          enabled: true
+          batch:
+            {{- include "otel-collectors.batch" . | nindent 12 }}
+        retry_on_failure:
+          enabled: true
+
+    service:
+      extensions: [health_check]
+      telemetry:
+        {{- include "otel-collectors.telemetry" . | nindent 8 }}
+      pipelines:
+        metrics:
+          receivers: [prometheus]
+          processors: [memory_limiter, filter/inapplicable, filter/unread, transform/names, transform/semconv, resource/scrape]
+          exporters: [otlp_grpc]

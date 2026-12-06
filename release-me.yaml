@@ -107,3 +107,8 @@ components:
     files:
       - path: charts/openbao-secret/Chart.yaml
         updater: helm
+  otel-collectors:
+    path: charts/otel-collectors
+    files:
+      - path: charts/otel-collectors/Chart.yaml
+        updater: helm
