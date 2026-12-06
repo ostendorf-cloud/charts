@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The least an instance needs: a name, an image, the storage class of its
+# snapshots and where the password lives in OpenBao. No password.
+name: demo-cache
+image: ghcr.io/dragonflydb/dragonfly:v1.30.0
+credentials:
+  store: openbao-apps
+  key: demo/cache
+snapshot:
+  storageClass: longhorn-local

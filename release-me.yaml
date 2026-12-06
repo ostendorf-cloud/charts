@@ -47,3 +47,8 @@ components:
     files:
       - path: charts/cilium-policies/Chart.yaml
         updater: helm
+  dragonfly-instance:
+    path: charts/dragonfly-instance
+    files:
+      - path: charts/dragonfly-instance/Chart.yaml
+        updater: helm

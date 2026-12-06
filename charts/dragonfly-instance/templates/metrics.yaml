@@ -1,0 +1,81 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The instance's metrics for the metrics collector's Target Allocator (ADR 48).
+Dragonfly serves /metrics over HTTP on the admin port 9999, which the operator
+names admin; it turns HTTP on 6379 off (--primary_port_http_enabled=false).
+
+The operator's own NetworkPolicy admits this namespace to 6379 and the
+operator and the instance's pods to 9999, nothing else. The admin port runs
+without a password (--admin_nopass) and takes any command, so the collector
+gets a Cilium policy that lets its pods through Envoy with GET /metrics only.
+- Never also a Kubernetes NetworkPolicy for the collector: rules add up, and an
+  L4 allow of the same peer and port voids the L7 rule.
+- Envoy only sees the collector's traffic. The operator's and the replicas'
+  connections to 9999 stay L4 allows of the operator's policy, and the proxy
+  redirect is per peer.
+- enableDefaultDeny off: this policy never takes anything away from the
+  operator's, even if that one is gone. L7 rules are enforced regardless.
+*/ -}}
+{{- $name := required "name is required" .Values.name }}
+{{- $collector := required "metricsCollector is required" .Values.metricsCollector }}
+{{- if not $collector.podLabels }}
+{{- fail "metricsCollector.podLabels is required, or every pod of its namespace reaches the admin port" }}
+{{- end }}
+apiVersion: cilium.io/v2
+kind: CiliumNetworkPolicy
+metadata:
+  name: {{ $name }}-metrics
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  # The pods the operator's own policy selects.
+  endpointSelector:
+    matchLabels:
+      app: {{ $name }}
+      app.kubernetes.io/name: dragonfly
+      app.kubernetes.io/part-of: dragonfly
+  enableDefaultDeny:
+    ingress: false
+    egress: false
+  ingress:
+    - fromEndpoints:
+        - matchLabels:
+            io.kubernetes.pod.namespace: {{ required "metricsCollector.namespace is required" $collector.namespace | quote }}
+            {{- range $key, $value := $collector.podLabels }}
+            {{ $key }}: {{ $value | quote }}
+            {{- end }}
+      toPorts:
+        - ports:
+            - port: "9999"
+              protocol: TCP
+          rules:
+            http:
+              - method: GET
+                path: /metrics
+---
+# job is the pods' app.kubernetes.io/name, dragonfly; app names the instance,
+# as the operator's dashboard selects it.
+apiVersion: monitoring.coreos.com/v1
+kind: PodMonitor
+metadata:
+  name: {{ $name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Chart.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  jobLabel: app.kubernetes.io/name
+  podTargetLabels:
+    - app
+  selector:
+    matchLabels:
+      app: {{ $name }}
+      app.kubernetes.io/name: dragonfly
+  podMetricsEndpoints:
+    - port: admin
+      path: /metrics
