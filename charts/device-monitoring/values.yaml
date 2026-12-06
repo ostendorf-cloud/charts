@@ -17,9 +17,15 @@ snmp:
   authsSecret: snmp-exporter-auths
   refreshInterval: 1h
 
-  # The ConfigMap with the generated vendor modules (files/snmp-*.yml),
-  # snmp_exporter's third config file. Rendered only when a module file exists.
+  # The ConfigMap with the extra snmp_exporter modules, its third config file.
+  # Rendered only when snmp.modules is not empty.
   modulesConfigMap: snmp-exporter-modules
+
+  # The content of that ConfigMap, file name to file content as a string:
+  #   snmp-vendor.yml: |
+  #     modules:
+  #       vendor: ...
+  modules: {}
 
   # One Probe and one auth per device, keyed by the device's short name, which
   # is also the auth's name and the device label:
