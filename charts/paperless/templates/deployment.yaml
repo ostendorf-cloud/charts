@@ -1,0 +1,145 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One replica, Recreate: Paperless owns its media tree and its search index, and
+the data claim is ReadWriteOnce (ADR 78).
+
+The image starts as root on purpose, which is why there is no runAsNonRoot
+here: its entrypoint fixes ownership of its directories and then drops to its
+own paperless user, whose uid and gid come from USERMAP_UID and USERMAP_GID in
+the environment. On the NFS export that has to be the dataset's owner, since
+fsGroup never reaches an in-tree NFS volume (pitfalls).
+
+The probes are HTTP on the application port. The unauthenticated root path
+answers a redirect to the login page, which the kubelet counts as success, and
+it needs neither the database nor the broker to be reachable, so a failing
+dependency does not take the pod down with it.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: paperless
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: paperless
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: paperless
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        # The configuration is read at start, so a changed value has to roll
+        # the pod. Both halves: the plain environment here, and the Secret's
+        # composition, which another release renders and which would otherwise
+        # change without this pod ever noticing.
+        checksum/env: {{ .Values.env | toYaml | sha256sum }}
+        checksum/secret: {{ required "secretChecksum is required" .Values.secretChecksum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: documents
+          persistentVolumeClaim:
+            claimName: {{ required "storage.claim is required, the nfs-volume release on the NAS dataset" .Values.storage.claim }}
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+        # Thumbnail generation and OCR write here, and the image's own
+        # entrypoint wants a writable /tmp.
+        - name: tmp
+          emptyDir:
+            sizeLimit: 8Gi
+      # The media and consume directories have to exist before Paperless
+      # starts: it watches the second one and refuses to start without it. As
+      # the dataset's owner rather than as root, because an NFS server may
+      # squash root and the dataset's own root belongs to this user.
+      initContainers:
+        - name: prepare
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/sh
+            - -c
+            - mkdir -p "$1" "$2"
+            - sh
+            - {{ required "storage.mediaPath is required" .Values.storage.mediaPath | quote }}
+            - {{ required "storage.consumePath is required" .Values.storage.consumePath | quote }}
+          volumeMounts:
+            - name: documents
+              mountPath: {{ .Values.storage.mountPath }}
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: {{ required "uid is required" .Values.uid }}
+            runAsGroup: {{ required "gid is required" .Values.gid }}
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+      containers:
+        - name: paperless
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          env:
+            # The numbers the image maps its paperless user to, so what it
+            # writes on the export belongs to the dataset's owner.
+            - name: USERMAP_UID
+              value: {{ required "uid is required" .Values.uid | quote }}
+            - name: USERMAP_GID
+              value: {{ required "gid is required" .Values.gid | quote }}
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "secretName is required, the Secret built from OpenBao" .Values.secretName }}
+          volumeMounts:
+            - name: documents
+              mountPath: {{ .Values.storage.mountPath }}
+            - name: data
+              mountPath: {{ .Values.data.mountPath }}
+            - name: tmp
+              mountPath: /tmp
+          startupProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+            # Migrations run before it listens, and the first start also builds
+            # the index.
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false

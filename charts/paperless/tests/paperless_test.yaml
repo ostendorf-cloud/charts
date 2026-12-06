@@ -1,0 +1,271 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: paperless
+templates:
+  - data-claim.yaml
+  - deployment.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: paperless
+  namespace: paperless
+tests:
+  - it: renders one Recreate replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: paperless
+            app.kubernetes.io/instance: paperless
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/paperless:1
+
+  - it: mounts the documents, the data volume and a scratch directory
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: documents
+              persistentVolumeClaim:
+                claimName: paperless-documents
+            - name: data
+              persistentVolumeClaim:
+                claimName: paperless-data
+            - name: tmp
+              emptyDir:
+                sizeLimit: 8Gi
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: documents
+              mountPath: /mnt/paperless
+            - name: data
+              mountPath: /usr/src/paperless/data
+            - name: tmp
+              mountPath: /tmp
+
+  - it: maps the image user to the dataset owner
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: USERMAP_UID
+              value: "1000"
+            - name: USERMAP_GID
+              value: "1000"
+
+  - it: appends the plain environment as strings
+    template: deployment.yaml
+    set:
+      env:
+        PAPERLESS_TASK_WORKERS: 2
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: PAPERLESS_TASK_WORKERS
+            value: "2"
+
+  - it: loads the secret and rolls the pod on a changed checksum
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: paperless-secrets
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: abc123
+      - exists:
+          path: spec.template.metadata.annotations["checksum/env"]
+
+  - it: creates the media and consume directories as the dataset owner
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.initContainers[0].name
+          value: prepare
+      - equal:
+          path: spec.template.spec.initContainers[0].command
+          value:
+            - /bin/sh
+            - -c
+            - mkdir -p "$1" "$2"
+            - sh
+            - /mnt/paperless/media
+            - /mnt/paperless/consume
+      - equal:
+          path: spec.template.spec.initContainers[0].securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+
+  - it: probes the root path of the application port
+    template: deployment.yaml
+    set:
+      port: 8001
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8001
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: sets no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes the resources
+    template: deployment.yaml
+    set:
+      resources:
+        limits:
+          memory: 2Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 2Gi
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a secret checksum
+    template: deployment.yaml
+    set:
+      secretChecksum: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: secretChecksum is required
+
+  - it: fails without a secret name
+    template: deployment.yaml
+    set:
+      secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: secretName is required, the Secret built from OpenBao
+
+  - it: fails without a documents claim
+    template: deployment.yaml
+    set:
+      storage.claim: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.claim is required, the nfs-volume release on the NAS dataset
+
+  - it: fails without a media path
+    template: deployment.yaml
+    set:
+      storage.mediaPath: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.mediaPath is required
+
+  - it: fails without a consume path
+    template: deployment.yaml
+    set:
+      storage.consumePath: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.consumePath is required
+
+  - it: fails without a user
+    template: deployment.yaml
+    set:
+      uid: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: uid is required
+
+  - it: fails without a group
+    template: deployment.yaml
+    set:
+      gid: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gid is required
+
+  - it: keeps the data volume claim on removal
+    template: data-claim.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: paperless-data
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec.storageClassName
+          value: longhorn
+      - equal:
+          path: spec.resources.requests.storage
+          value: 10Gi
+
+  - it: fails without a storage class
+    template: data-claim.yaml
+    set:
+      data.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: data.storageClass is required
+
+  - it: fails without a storage size
+    template: data-claim.yaml
+    set:
+      data.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: data.size is required
+
+  - it: renders a ClusterIP Service on the application port
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: paperless
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8000
+              targetPort: http
+              protocol: TCP

@@ -1,0 +1,25 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every optional value set.
+image: registry.example/paperless:1
+port: 8001
+storage:
+  claim: paperless-documents
+  mountPath: /mnt/docs
+  mediaPath: /mnt/docs/media
+  consumePath: /mnt/docs/consume
+data:
+  storageClass: fast
+  size: 10Gi
+  mountPath: /data
+uid: 1000
+gid: 1000
+env:
+  PAPERLESS_OCR_LANGUAGE: deu+eng
+  PAPERLESS_TASK_WORKERS: 2
+secretName: paperless-secrets
+secretChecksum: abc123
+resources:
+  limits:
+    memory: 2Gi
