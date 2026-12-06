@@ -1,0 +1,68 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Route name, its key in gateway_routes.
+name: ""
+
+# Names the application answers on, matching the route's hostnames in the
+# gateway chart: the route attaches to the listener https-<hostname>, dots
+# replaced by hyphens, of each.
+#
+# public picks the Gateway the listener sits on and comes from
+# public-hostnames.yaml in the repository root (ADR 39).
+#
+# hostnames:
+#   - name: homeassistant.ostendorf.systems
+#   - name: home.ostendorf.cloud
+#     public: true
+hostnames: []
+
+# Service in the release namespace the route sends traffic to.
+service: ""
+port: null
+
+# Exceptions from that port, keyed by an exact request path: { "/upload": 8081 }.
+# The same Service, another port. Everything else keeps port above.
+pathPorts: {}
+
+# Limits the route to these path prefixes; any other path gets a 404 from the
+# Gateway. Empty routes every path. Matched by path element, so /realms/a does
+# not match /realms/ab.
+pathPrefixes: []
+
+# Single exact paths the route must not carry to the application, for an app
+# that serves its metrics on the same port as its page: the collector scrapes
+# /metrics inside the cluster and nobody reaches it through the Gateway. Each
+# one gets a rule of its own answering 302 to / on the requested host, which an
+# exact match wins over the catch all below. pathPrefixes cannot do this: it is
+# an allow list and cannot be / alone, which is what a single page application
+# needs.
+#
+# blockedPaths:
+#   - /metrics
+blockedPaths: []
+
+# Behind the Gateway's ExternalAuth filter and oauth2-proxy (ADR 52): every
+# request needs an allowed Keycloak session. The Service is in another
+# namespace, which a ReferenceGrant there has to admit.
+auth:
+  enabled: false
+  service: oauth2-proxy
+  namespace: keycloak
+  port: 80
+
+# Old names that only redirect, each with its own listener like a hostname. A
+# second HTTPRoute, <name>-redirect, answers every path on them with a 302 to
+# the same path on redirectTarget, one of hostnames. Empty renders no second
+# route.
+#
+# redirects:
+#   - name: qr-code.ostendorf.cloud
+#     public: true
+redirects: []
+redirectTarget: ""
+
+gateway:
+  privateName: private
+  publicName: public
+  namespace: gateway-api

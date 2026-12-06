@@ -1,0 +1,13 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The route limited to path prefixes, which needs auth off.
+name: demo
+hostnames:
+  - name: demo.ostendorf.cloud
+    public: true
+service: demo
+port: 8080
+pathPrefixes:
+  - /realms
+  - /resources
