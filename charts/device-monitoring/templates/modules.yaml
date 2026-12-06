@@ -18,6 +18,6 @@ metadata:
     app.kubernetes.io/part-of: device-monitoring
 data:
   {{- range $name, $content := .Values.snmp.modules }}
-  {{ $name }}: {{ $content | quote }}
+  {{ $name | quote }}: {{ $content | quote }}
   {{- end }}
 {{- end }}
