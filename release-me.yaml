@@ -27,3 +27,8 @@ components:
     files:
       - path: charts/alert-rules/Chart.yaml
         updater: helm
+  cdi:
+    path: charts/cdi
+    files:
+      - path: charts/cdi/Chart.yaml
+        updater: helm

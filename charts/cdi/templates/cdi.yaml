@@ -1,0 +1,21 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Cluster scoped. The operator deploys CDI into the namespace it runs in, which
+is this release's namespace, kubevirt.
+*/ -}}
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: CDI
+metadata:
+  name: cdi
+spec:
+  imagePullPolicy: IfNotPresent
+  uninstallStrategy: {{ .Values.uninstallStrategy }}
+  config:
+    dataVolumeTTLSeconds: {{ .Values.dataVolumeTTLSeconds | int }}
+    {{- with .Values.featureGates }}
+    featureGates:
+      {{- toYaml . | nindent 6 }}
+    {{- end }}
