@@ -1,0 +1,93 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: harbor-config
+templates:
+  - registry-s3.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: harbor-config
+  namespace: harbor
+tests:
+  - it: renders an ExternalSecret named after the secret
+    asserts:
+      - isKind:
+          of: ExternalSecret
+      - equal:
+          path: metadata.name
+          value: harbor-registry-s3
+      - equal:
+          path: metadata.namespace
+          value: harbor
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/part-of: harbor
+
+  - it: reads from the store and owns the secret
+    asserts:
+      - equal:
+          path: spec.refreshInterval
+          value: 1h
+      - equal:
+          path: spec.secretStoreRef
+          value:
+            name: seaweedfs
+            kind: ClusterSecretStore
+      - equal:
+          path: spec.target
+          value:
+            name: harbor-registry-s3
+            creationPolicy: Owner
+
+  - it: maps the key pair to the registry environment
+    asserts:
+      - equal:
+          path: spec.data
+          value:
+            - secretKey: REGISTRY_STORAGE_S3_ACCESSKEY
+              remoteRef:
+                key: harbor/registry
+                property: access_key
+            - secretKey: REGISTRY_STORAGE_S3_SECRETKEY
+              remoteRef:
+                key: harbor/registry
+                property: secret_key
+
+  - it: takes the refresh interval from the values
+    set:
+      s3.refreshInterval: 10m
+    asserts:
+      - equal:
+          path: spec.refreshInterval
+          value: 10m
+
+  - it: fails without a secret name
+    set:
+      s3.secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: s3.secretName is required
+
+  - it: fails without a refresh interval
+    set:
+      s3.refreshInterval: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: s3.refreshInterval is required
+
+  - it: fails without a store
+    set:
+      s3.store: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: s3.store is required
+
+  - it: fails without a key
+    set:
+      s3.key: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: s3.key is required

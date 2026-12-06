@@ -1,0 +1,37 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The registry and registryctl read this Secret with envFrom, so the keys are
+distribution's environment overrides of storage.s3. External Secrets rather
+than the injector: the chart can only name a Secret (ADR 42).
+
+No forcepathstyle: Harbor's distribution fork has no such parameter and uses
+path style whenever regionendpoint is set, which SeaweedFS needs (ADR 33).
+*/ -}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ required "s3.secretName is required" .Values.s3.secretName }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: harbor
+spec:
+  refreshInterval: {{ required "s3.refreshInterval is required" .Values.s3.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "s3.store is required" .Values.s3.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: {{ .Values.s3.secretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: REGISTRY_STORAGE_S3_ACCESSKEY
+      remoteRef:
+        key: {{ required "s3.key is required" .Values.s3.key | quote }}
+        property: access_key
+    - secretKey: REGISTRY_STORAGE_S3_SECRETKEY
+      remoteRef:
+        key: {{ .Values.s3.key | quote }}
+        property: secret_key

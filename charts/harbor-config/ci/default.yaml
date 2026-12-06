@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default.
+s3:
+  secretName: harbor-registry-s3
+  store: seaweedfs
+  key: harbor/registry
