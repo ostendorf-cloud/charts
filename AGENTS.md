@@ -8,7 +8,7 @@ The global baseline already applies here and is not repeated below.
 
 ## Layout
 
-- `charts/<name>/` is one library chart: `Chart.yaml` with `type: library`,
+- A library chart in `charts/<name>/` has `Chart.yaml` with `type: library`,
   `templates/` with only `_*.tpl` helper files, and its own `README.md`.
 - A library chart has no `values.yaml` or `values.schema.json`, because Helm merges and validates a dependency's
   own. Shared values live beside it as `<topic>.values.yaml` and `<topic>.schema.json`, and a consumer copies them.
