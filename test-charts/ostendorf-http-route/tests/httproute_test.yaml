@@ -1,0 +1,418 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The helpers ostendorf-http-route.httproute and ostendorf-http-route.authFilter. Helm merges maps
+# key by key, so a case that needs another list replaces the whole list.
+suite: httproute helper
+templates:
+  - templates/httproute.yaml
+tests:
+  - it: renders the name and the namespace the caller passes
+    release:
+      namespace: apps
+    set:
+      routeName: other
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: apiVersion
+          value: gateway.networking.k8s.io/v1
+      - equal:
+          path: metadata
+          value:
+            name: other
+            namespace: apps
+
+  - it: attaches an internal hostname to the private Gateway
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: private
+              namespace: gateway-api
+              sectionName: https-demo-ostendorf-systems
+      - equal:
+          path: spec.hostnames
+          value:
+            - demo.ostendorf.systems
+
+  - it: attaches a public hostname to the public Gateway and mixes both kinds
+    set:
+      route:
+        hostnames:
+          - name: demo.ostendorf.systems
+          - name: demo.ostendorf.cloud
+            public: true
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: private
+              namespace: gateway-api
+              sectionName: https-demo-ostendorf-systems
+            - name: public
+              namespace: gateway-api
+              sectionName: https-demo-ostendorf-cloud
+
+  - it: takes the Gateway names from the route values
+    set:
+      route:
+        gateway:
+          privateName: internal
+          namespace: gw
+    asserts:
+      - equal:
+          path: spec.parentRefs[0]
+          value:
+            name: internal
+            namespace: gw
+            sectionName: https-demo-ostendorf-systems
+
+  - it: sends every path to the Service with one catch all rule by default
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - backendRefs:
+                - name: demo
+                  port: 8080
+
+  - it: adds the oauth2-proxy rule and the filter on every rule that reaches the Service
+    set:
+      route:
+        auth:
+          enabled: true
+        pathPorts:
+          /upload: 8081
+    asserts:
+      - lengthEqual:
+          path: spec.rules
+          count: 3
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: oauth2-proxy
+              namespace: keycloak
+              port: 80
+      - notExists:
+          path: spec.rules[0].filters
+      - equal:
+          path: spec.rules[1].filters
+          value:
+            - type: ExternalAuth
+              externalAuth:
+                protocol: HTTP
+                backendRef:
+                  name: oauth2-proxy
+                  namespace: keycloak
+                  port: 80
+                http:
+                  allowedHeaders:
+                    - cookie
+                    - x-forwarded-proto
+                  allowedResponseHeaders:
+                    - x-auth-request-user
+                    - x-auth-request-email
+                    - x-auth-request-preferred-username
+                    - x-auth-request-groups
+      - equal:
+          path: spec.rules[2].filters[0].type
+          value: ExternalAuth
+
+  - it: points the auth rule and the filter at the configured backend
+    set:
+      route:
+        auth:
+          enabled: true
+          service: proxy
+          namespace: auth
+          port: 4180
+    asserts:
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: proxy
+              namespace: auth
+              port: 4180
+      - equal:
+          path: spec.rules[1].filters[0].externalAuth.backendRef
+          value:
+            name: proxy
+            namespace: auth
+            port: 4180
+
+  - it: renders no auth rule and no filter with auth off
+    asserts:
+      - notExists:
+          path: spec.rules[0].filters
+      - lengthEqual:
+          path: spec.rules
+          count: 1
+
+  - it: answers a blocked path with a 302 to the root and keeps the host
+    set:
+      route:
+        blockedPaths:
+          - /metrics
+    asserts:
+      - equal:
+          path: spec.rules[0]
+          value:
+            matches:
+              - path:
+                  type: Exact
+                  value: /metrics
+            filters:
+              - type: RequestRedirect
+                requestRedirect:
+                  path:
+                    type: ReplaceFullPath
+                    replaceFullPath: /
+                  statusCode: 302
+
+  - it: sends an exact path to another port of the same Service
+    set:
+      route:
+        pathPorts:
+          /upload: 8081
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path:
+                    type: Exact
+                    value: /upload
+              backendRefs:
+                - name: demo
+                  port: 8081
+            - backendRefs:
+                - name: demo
+                  port: 8080
+
+  - it: limits the catch all rule to the path prefixes
+    set:
+      route:
+        pathPrefixes:
+          - /realms
+          - /resources
+    asserts:
+      - equal:
+          path: spec.rules
+          value:
+            - matches:
+                - path:
+                    type: PathPrefix
+                    value: /realms
+                - path:
+                    type: PathPrefix
+                    value: /resources
+              backendRefs:
+                - name: demo
+                  port: 8080
+
+  - it: renders the auth rule, a block, a port exception and the catch all in this order
+    set:
+      route:
+        blockedPaths:
+          - /metrics
+        pathPorts:
+          /upload: 8081
+        auth:
+          enabled: true
+    asserts:
+      - lengthEqual:
+          path: spec.rules
+          count: 4
+      - equal:
+          path: spec.rules[1].matches[0].path.value
+          value: /metrics
+      - equal:
+          path: spec.rules[2].matches[0].path.value
+          value: /upload
+      - notExists:
+          path: spec.rules[3].matches
+
+  - it: allows a blocked /ping without auth
+    set:
+      route:
+        blockedPaths:
+          - /ping
+    asserts:
+      - equal:
+          path: spec.rules[0].matches[0].path.value
+          value: /ping
+
+  # Must fail: one case per fail and per required value.
+  - it: fails without a route name
+    set:
+      routeName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: name is required
+
+  - it: fails without hostnames
+    set:
+      route:
+        hostnames: []
+    asserts:
+      - failedTemplate:
+          errorMessage: "hostnames is required: a route without one attaches to no listener"
+
+  - it: fails when a hostname has no name
+    set:
+      route:
+        hostnames:
+          - public: true
+    asserts:
+      - failedTemplate:
+          errorMessage: every hostname needs a name
+
+  - it: fails when auth is combined with path prefixes
+    set:
+      route:
+        auth:
+          enabled: true
+        pathPrefixes:
+          - /realms
+    asserts:
+      - failedTemplate:
+          errorMessage: "auth routes every path; pathPrefixes cannot be combined with it"
+
+  - it: fails without the private Gateway name
+    set:
+      route:
+        gateway:
+          privateName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.privateName is required
+
+  - it: fails without the public Gateway name for a public hostname
+    set:
+      route:
+        hostnames:
+          - name: demo.ostendorf.cloud
+            public: true
+        gateway:
+          publicName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.publicName is required
+
+  - it: fails without the Gateway namespace
+    set:
+      route:
+        gateway:
+          namespace: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.namespace is required
+
+  - it: fails without a Service
+    set:
+      route:
+        service: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: service is required
+
+  - it: fails without a Service on a port exception
+    set:
+      route:
+        service: ""
+        pathPorts:
+          /upload: 8081
+    asserts:
+      - failedTemplate:
+          errorMessage: service is required
+
+  - it: fails without a port
+    set:
+      route:
+        port: null
+    asserts:
+      - failedTemplate:
+          errorMessage: port is required
+
+  - it: fails without an auth Service
+    set:
+      route:
+        auth:
+          enabled: true
+          service: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: auth.service is required
+
+  - it: fails without an auth namespace
+    set:
+      route:
+        auth:
+          enabled: true
+          namespace: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: auth.namespace is required
+
+  - it: fails without an auth port
+    set:
+      route:
+        auth:
+          enabled: true
+          port: null
+    asserts:
+      - failedTemplate:
+          errorMessage: auth.port is required
+
+  - it: fails for a blocked path without a slash
+    set:
+      route:
+        blockedPaths:
+          - metrics
+    asserts:
+      - failedTemplate:
+          errorMessage: blocked path metrics starts with a slash and is not / alone, which would block the whole route
+
+  - it: fails for the root as a blocked path
+    set:
+      route:
+        blockedPaths:
+          - /
+    asserts:
+      - failedTemplate:
+          errorMessage: blocked path / starts with a slash and is not / alone, which would block the whole route
+
+  - it: fails for a path that is blocked and has a port exception
+    set:
+      route:
+        blockedPaths:
+          - /upload
+        pathPorts:
+          /upload: 8081
+    asserts:
+      - failedTemplate:
+          errorMessage: "/upload is both blocked and in pathPorts; two rules would match it exactly"
+
+  - it: fails for a blocked path that oauth2-proxy owns on an auth route
+    set:
+      route:
+        auth:
+          enabled: true
+        blockedPaths:
+          - /ping
+    asserts:
+      - failedTemplate:
+          errorMessage: /ping is oauth2-proxy's on an auth route and cannot also be blocked
+
+  - it: fails for a path prefix without a slash
+    set:
+      route:
+        pathPrefixes:
+          - realms
+    asserts:
+      - failedTemplate:
+          errorMessage: path prefix realms must start with a slash

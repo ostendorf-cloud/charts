@@ -1,0 +1,21 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every feature except pathPrefixes, which cannot be combined with auth: a private and a public
+# hostname, another port for one path, a blocked path, the auth filter and a redirect route.
+routeName: demo
+route:
+  hostnames:
+    - name: demo.ostendorf.systems
+    - name: demo.ostendorf.cloud
+      public: true
+  pathPorts:
+    /upload: 8081
+  blockedPaths:
+    - /metrics
+  auth:
+    enabled: true
+  redirects:
+    - name: qr.ostendorf.cloud
+      public: true
+  redirectTarget: demo.ostendorf.cloud

@@ -1,0 +1,27 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Unlike the application chart http-route, this chart keeps the route values under "route" and the
+# name of the route beside it, so a test proves that the helpers read what the caller passes.
+routeName: demo
+
+route:
+  hostnames:
+    - name: demo.ostendorf.systems
+  service: demo
+  port: 8080
+  pathPorts: {}
+  pathPrefixes: []
+  blockedPaths: []
+  auth:
+    enabled: false
+    service: oauth2-proxy
+    namespace: keycloak
+    port: 80
+  redirects: []
+  redirectTarget: ""
+  redirectStatusCode: 302
+  gateway:
+    privateName: private
+    publicName: public
+    namespace: gateway-api

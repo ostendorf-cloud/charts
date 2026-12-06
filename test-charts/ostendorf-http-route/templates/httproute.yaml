@@ -1,0 +1,8 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+How an application chart adopts the library: the chart hands over the name, the namespace and
+its route values. The helper renders the object, so this file only includes it.
+*/ -}}
+{{ include "ostendorf-http-route.httproute" (dict "name" .Values.routeName "namespace" .Release.Namespace "route" .Values.route) }}
