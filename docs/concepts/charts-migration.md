@@ -20,7 +20,8 @@ Status: draft for review, issues 22, 23 and 24.
 ## Non goals
 
 - No change to the infrastructure repository from here.
-- No contract work in the move itself: `ostendorf-netpol`, the metrics port 9090 and tests for every `fail` follow per chart.
+- No contract work in the move itself: `ostendorf-netpol`, the metrics port 9090 and tests for every `fail`
+  follow per chart.
 - No change of ghcr settings. Infrastructure issue 8 owns the package permission.
 - No merge of `rustdesk`, `unifi-os-server` and `zigbee-proxy`. Their ports, privileges and networks differ too much.
 
@@ -29,22 +30,30 @@ Status: draft for review, issues 22, 23 and 24.
 - Result of the assessment of 46 charts, next to the already moved `http-route`:
   - 31 migrate as is, `postgres-cluster` among them as its own chart (owner decision 2026-12-06, issue 24).
   - 9 migrate after generalizing.
-  - 6 are not migrated: `image-pull-secret`, `kubernetes-access`, `namespaces`, `runtime-classes`, `storage-classes`, `headlamp-access`. Infrastructure issue 55 tracks `headlamp-access` and `postgres-cluster`.
+  - 6 are not migrated: `image-pull-secret`, `kubernetes-access`, `namespaces`, `runtime-classes`,
+    `storage-classes`, `headlamp-access`.
+    Infrastructure issue 55 tracks `headlamp-access` and `postgres-cluster`.
 - Order:
   1. Issue 22: move the 40 charts unchanged, one release-me component each, release 0.1.0.
   2. Infrastructure switches from `charts_path` to `charts_registry` and drops the pins of the dropped charts.
   3. Contract work per chart as minor releases.
-  4. Issue 23: `web-app` takes librespeed, mealie, paperless, opencloud and media-app. `kubevirt-vm` takes home-assistant and truenas. `openbao-secret` takes harbor-config.
+  4. Issue 23: `web-app` takes librespeed, mealie, paperless, opencloud and media-app.
+     `kubevirt-vm` takes home-assistant and truenas. `openbao-secret` takes harbor-config.
   5. Issue 24: `postgres-cluster` stays its own chart and moved in issue 22.
-- The generalized charts keep their release names. Only the chart changes. Object names, above all PVC names, must render unchanged.
-- A shared ExternalSecret or ServiceMonitor helper would break the rule that a helper renders no CRD. A values contract plus a reference template stays the pattern.
-- Charts whose metrics port belongs to an operator or upstream chart record an exception: `dragonfly-instance`, `keycloak`, `otel-collectors`, `victoria-stack`, `kubevirt`.
+- The generalized charts keep their release names. Only the chart changes.
+  Object names, above all PVC names, must render unchanged.
+- A shared ExternalSecret or ServiceMonitor helper would break the rule that a helper renders no CRD.
+  A values contract plus a reference template stays the pattern.
+- Charts whose metrics port belongs to an operator or upstream chart record an exception:
+  `dragonfly-instance`, `keycloak`, `otel-collectors`, `victoria-stack`, `kubevirt`.
 - A NetworkPolicy covers only the pod network of a KubeVirt VM, not its bridged VLAN interface.
 
 ## Alternatives
 
-- bjw-s `app-template` for the self hosted apps. Rejected as the default: every release would repeat the netpol and metrics contract in its own values.
-- Keep every old chart as its own component without generalizing. Rejected: 40 near identical app charts carry 40 copies of each fix.
+- bjw-s `app-template` for the self hosted apps. Rejected as the default: every release would repeat
+  the netpol and metrics contract in its own values.
+- Keep every old chart as its own component without generalizing.
+  Rejected: 40 near identical app charts carry 40 copies of each fix.
 - Typed OpenTofu resources for charts that render a few objects. Open, see below.
 
 ## Open questions
@@ -52,4 +61,5 @@ Status: draft for review, issues 22, 23 and 24.
 - Gotenberg in `web-app`: exception to the metrics rule, or no ServiceMonitor? Owner, issue 23.
 - opencloud: L4 scraper access to the debug port, or keep the Cilium L7 rule? Owner, issue 23.
 - `http-route`: one release per app, or a library helper used by `web-app`? Needs an ADR, issue 23.
-- Is 40 release components the intended load, or should rarely changed config charts become typed OpenTofu resources? Owner.
+- Is 40 release components the intended load, or should rarely changed config charts become typed
+  OpenTofu resources? Owner.
