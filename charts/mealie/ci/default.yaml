@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default.
+image: registry.example/mealie:1
+data:
+  storageClass: longhorn
+  size: 5Gi
+secretName: mealie-secrets
+secretChecksum: abc123

@@ -1,0 +1,205 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: mealie
+templates:
+  - data-claim.yaml
+  - deployment.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: mealie
+  namespace: mealie
+tests:
+  - it: renders one Recreate replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/mealie:1
+
+  - it: mounts the data volume and loads the secret
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+          value: mealie-data
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /app/data
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: mealie-secrets
+
+  - it: hands the volume to the default group
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            fsGroup: 911
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.allowPrivilegeEscalation
+          value: false
+
+  - it: rolls the pod on a changed secret checksum
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations["checksum/secret"]
+          value: abc123
+      - exists:
+          path: spec.template.metadata.annotations["checksum/env"]
+
+  - it: passes the plain environment as strings
+    template: deployment.yaml
+    set:
+      env:
+        WORKERS: 2
+        TZ: Europe/Berlin
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: TZ
+              value: Europe/Berlin
+            - name: WORKERS
+              value: "2"
+
+  - it: sets no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes the resources
+    template: deployment.yaml
+    set:
+      resources:
+        limits:
+          memory: 512Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 512Mi
+
+  - it: probes the about endpoint of the backend port
+    template: deployment.yaml
+    set:
+      port: 9001
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 9001
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /api/app/about
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a secret checksum
+    template: deployment.yaml
+    set:
+      secretChecksum: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: secretChecksum is required
+
+  - it: fails without a secret name
+    template: deployment.yaml
+    set:
+      secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: secretName is required, the Secret built from OpenBao
+
+  - it: fails without a group
+    template: deployment.yaml
+    set:
+      fsGroup: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: fsGroup is required
+
+  - it: keeps the data volume claim on removal
+    template: data-claim.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: mealie-data
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec.storageClassName
+          value: longhorn
+      - equal:
+          path: spec.resources.requests.storage
+          value: 5Gi
+
+  - it: fails without a storage class
+    template: data-claim.yaml
+    set:
+      data.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: data.storageClass is required
+
+  - it: fails without a storage size
+    template: data-claim.yaml
+    set:
+      data.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: data.size is required
+
+  - it: renders a ClusterIP Service on the backend port
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: mealie
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 9000
+              targetPort: http
+              protocol: TCP

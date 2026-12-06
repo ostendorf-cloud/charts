@@ -1,0 +1,27 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The uploads: recipe images, the ones scraped from a site and anything attached
+to a recipe. Kept on release removal, because nothing rebuilds them. Replicated
+Longhorn rather than longhorn-local, so a node change does not take the images
+with it, and it is in the nightly backup (ADR 40).
+*/ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-data
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mealie
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ required "data.storageClass is required" .Values.data.storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required "data.size is required" .Values.data.size | quote }}

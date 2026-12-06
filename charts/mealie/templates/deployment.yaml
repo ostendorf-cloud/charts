@@ -1,0 +1,94 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One replica, Recreate: Mealie migrates its database at start and owns the
+upload directory, and the data claim is ReadWriteOnce (ADR 82).
+
+The probes use /api/app/about, which answers without a session and without the
+database being reachable, so a database that is briefly away does not take the
+pod down with it.
+*/ -}}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: mealie
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: mealie
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: mealie
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        # Read at start, so a changed value has to roll the pod: the plain
+        # environment here, and the composition of the Secret another release
+        # renders, which this pod would otherwise never notice.
+        checksum/env: {{ .Values.env | toYaml | sha256sum }}
+        checksum/secret: {{ required "secretChecksum is required" .Values.secretChecksum | quote }}
+    spec:
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      securityContext:
+        fsGroup: {{ required "fsGroup is required" .Values.fsGroup }}
+        seccompProfile:
+          type: RuntimeDefault
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-data
+      containers:
+        - name: mealie
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http
+              containerPort: {{ .Values.port }}
+              protocol: TCP
+          env:
+            {{- range $name, $value := .Values.env }}
+            - name: {{ $name }}
+              value: {{ $value | toString | quote }}
+            {{- end }}
+          envFrom:
+            - secretRef:
+                name: {{ required "secretName is required, the Secret built from OpenBao" .Values.secretName }}
+          volumeMounts:
+            - name: data
+              mountPath: {{ .Values.data.mountPath }}
+          startupProbe:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 10
+            # The first start migrates the database and seeds the recipe
+            # taxonomies, which takes minutes rather than seconds.
+            failureThreshold: 60
+          readinessProbe:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          securityContext:
+            allowPrivilegeEscalation: false

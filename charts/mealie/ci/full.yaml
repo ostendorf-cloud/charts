@@ -1,0 +1,19 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every optional value set.
+image: registry.example/mealie:1
+port: 9001
+data:
+  storageClass: longhorn
+  size: 5Gi
+  mountPath: /data
+fsGroup: 1000
+env:
+  TZ: Europe/Berlin
+  WORKERS: 2
+secretName: mealie-secrets
+secretChecksum: abc123
+resources:
+  limits:
+    memory: 512Mi
