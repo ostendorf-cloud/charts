@@ -1,0 +1,24 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The daily base backup through the plugin. WAL is archived continuously by the
+plugin itself, this is what point in time recovery starts from. immediate
+takes the first one right after the cluster is up, so a new cluster is never
+without a base backup until the first schedule fires.
+*/ -}}
+apiVersion: postgresql.cnpg.io/v1
+kind: ScheduledBackup
+metadata:
+  name: {{ include "postgres-cluster.name" . }}
+  {{- include "postgres-cluster.metadata" . | nindent 2 }}
+spec:
+  schedule: {{ required "backup.schedule is required" .Values.backup.schedule | quote }}
+  immediate: true
+  backupOwnerReference: self
+  cluster:
+    name: {{ include "postgres-cluster.name" . }}
+  method: plugin
+  pluginConfiguration:
+    name: {{ include "postgres-cluster.plugin" . }}

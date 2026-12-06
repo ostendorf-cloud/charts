@@ -1,0 +1,45 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Where the Barman Cloud plugin writes this cluster's WAL and base backups
+(ADR 44). Namespace scoped and read from the Cluster's namespace only, so each
+cluster has its own.
+
+The destination is the namespace, not the cluster: the plugin appends the
+server name, which is the cluster name, so a restored cluster in the same
+namespace reads its source's backups through its own ObjectStore.
+
+The two checksum variables are the documented workaround for S3 services that
+reject the checksums boto3 sends since 1.36, Hetzner among them.
+*/ -}}
+apiVersion: barmancloud.cnpg.io/v1
+kind: ObjectStore
+metadata:
+  name: {{ include "postgres-cluster.name" . }}
+  {{- include "postgres-cluster.metadata" . | nindent 2 }}
+spec:
+  retentionPolicy: {{ required "backup.retention is required" .Values.backup.retention | quote }}
+  configuration:
+    destinationPath: "s3://{{ required "offsite.bucket is required" .Values.offsite.bucket }}/{{ .Release.Namespace }}/"
+    endpointURL: {{ required "offsite.endpoint is required" .Values.offsite.endpoint | quote }}
+    s3Credentials:
+      accessKeyId:
+        name: {{ include "postgres-cluster.name" . }}-offsite
+        key: ACCESS_KEY_ID
+      secretAccessKey:
+        name: {{ include "postgres-cluster.name" . }}-offsite
+        key: ACCESS_SECRET_KEY
+    wal:
+      compression: gzip
+    data:
+      compression: gzip
+  instanceSidecarConfiguration:
+    env:
+      - name: AWS_DEFAULT_REGION
+        value: {{ required "offsite.region is required" .Values.offsite.region | quote }}
+      - name: AWS_REQUEST_CHECKSUM_CALCULATION
+        value: when_required
+      - name: AWS_RESPONSE_CHECKSUM_VALIDATION
+        value: when_required
