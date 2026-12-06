@@ -1,0 +1,35 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The disk as a DataVolume of its own rather than a dataVolumeTemplate in the VM,
+so CDI imports the image as soon as the release is installed, while the VM is
+still halted. The PVC CDI creates carries the same name, and the VM mounts that
+PVC directly, independent of the DataVolume object.
+
+Kept on release removal: after the backup restore this disk is Home Assistant.
+*/ -}}
+apiVersion: cdi.kubevirt.io/v1beta1
+kind: DataVolume
+metadata:
+  name: {{ .Release.Name }}-os
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: home-assistant
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  source:
+    http:
+      url: {{ printf "https://github.com/home-assistant/operating-system/releases/download/%s/haos_ova-%s.qcow2.xz" (required "haosVersion is required" .Values.haosVersion) .Values.haosVersion | quote }}
+  storage:
+    # Block rather than a filesystem image on a filesystem volume. One node
+    # uses it at a time, the VM cannot migrate anyway.
+    volumeMode: Block
+    accessModes:
+      - ReadWriteOnce
+    resources:
+      requests:
+        storage: {{ .Values.diskSize }}

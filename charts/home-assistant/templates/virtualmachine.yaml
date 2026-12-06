@@ -1,0 +1,79 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Home Assistant OS, UEFI without Secure Boot, which is what HAOS supports.
+
+One interface, bridged into the VM VLAN with the MAC the router's DHCP lease is
+bound to, and no pod network: Home Assistant lives on the VLAN exactly like a
+physical machine, mDNS included.
+
+USB devices pin the VM to the node they are plugged into, and a VM with host
+devices cannot live migrate. evictionStrategy None stops it on a node drain
+instead of blocking the drain on a migration that never happens; runStrategy
+Always starts it again once the node is back.
+*/ -}}
+apiVersion: kubevirt.io/v1
+kind: VirtualMachine
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: home-assistant
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  runStrategy: {{ ternary "Always" "Halted" .Values.running }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: home-assistant
+        app.kubernetes.io/instance: {{ .Release.Name }}
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ required "node is required, the USB devices are plugged into one node" .Values.node | quote }}
+      evictionStrategy: None
+      domain:
+        cpu:
+          cores: {{ .Values.cpuCores | int }}
+          # KubeVirt defaults both to 1 when only cores is given, so these
+          # change nothing about the VM. They are written out because
+          # KubeVirt Manager renders its vCPU column as cores * sockets *
+          # threads and treats a missing field as 0, which showed an 8 core VM
+          # as 0 vCPU. See ADR 22.
+          sockets: 1
+          threads: 1
+        memory:
+          guest: {{ .Values.memory }}
+        firmware:
+          bootloader:
+            efi:
+              secureBoot: false
+        devices:
+          disks:
+            - name: os
+              bootOrder: 1
+              disk:
+                bus: virtio
+          interfaces:
+            - name: vlan
+              bridge: {}
+              macAddress: {{ required "macAddress is required, the DHCP lease is bound to it" .Values.macAddress | quote }}
+          {{- with .Values.usbDevices }}
+          hostDevices:
+            {{- range $index, $device := . }}
+            - name: usb{{ $index }}
+              deviceName: {{ $device | quote }}
+            {{- end }}
+          {{- end }}
+          rng: {}
+      networks:
+        - name: vlan
+          multus:
+            networkName: {{ required "network is required" .Values.network | quote }}
+      volumes:
+        - name: os
+          persistentVolumeClaim:
+            claimName: {{ .Release.Name }}-os

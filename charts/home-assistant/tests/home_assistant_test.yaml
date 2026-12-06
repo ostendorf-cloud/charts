@@ -1,0 +1,188 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: home-assistant
+templates:
+  - disk.yaml
+  - virtualmachine.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: home-assistant
+  namespace: home
+tests:
+  - it: imports the disk from the HAOS image
+    template: disk.yaml
+    asserts:
+      - isKind:
+          of: DataVolume
+      - equal:
+          path: metadata.name
+          value: home-assistant-os
+      - equal:
+          path: spec.source.http.url
+          value: https://github.com/home-assistant/operating-system/releases/download/17.3/haos_ova-17.3.qcow2.xz
+      - equal:
+          path: spec.storage
+          value:
+            volumeMode: Block
+            accessModes:
+              - ReadWriteOnce
+            resources:
+              requests:
+                storage: 32Gi
+
+  - it: keeps the disk on removal
+    template: disk.yaml
+    asserts:
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: takes the disk size from the values
+    template: disk.yaml
+    set:
+      diskSize: 64Gi
+    asserts:
+      - equal:
+          path: spec.storage.resources.requests.storage
+          value: 64Gi
+
+  - it: fails without a HAOS version
+    template: disk.yaml
+    set:
+      haosVersion: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: haosVersion is required
+
+  - it: keeps the VM halted by default
+    template: virtualmachine.yaml
+    asserts:
+      - isKind:
+          of: VirtualMachine
+      - equal:
+          path: metadata.name
+          value: home-assistant
+      - equal:
+          path: spec.runStrategy
+          value: Halted
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+
+  - it: starts the VM when it is set to run
+    template: virtualmachine.yaml
+    set:
+      running: true
+    asserts:
+      - equal:
+          path: spec.runStrategy
+          value: Always
+
+  - it: pins the VM to the node and stops it on a drain
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/hostname: node-1
+      - equal:
+          path: spec.template.spec.evictionStrategy
+          value: None
+
+  - it: boots with UEFI without Secure Boot from the disk
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.firmware.bootloader.efi.secureBoot
+          value: false
+      - equal:
+          path: spec.template.spec.domain.devices.disks
+          value:
+            - name: os
+              bootOrder: 1
+              disk:
+                bus: virtio
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: os
+              persistentVolumeClaim:
+                claimName: home-assistant-os
+
+  - it: sizes the CPU and the memory
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.cpu
+          value:
+            cores: 2
+            sockets: 1
+            threads: 1
+      - equal:
+          path: spec.template.spec.domain.memory.guest
+          value: 4Gi
+
+  - it: bridges into the VLAN with the fixed MAC
+    template: virtualmachine.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.devices.interfaces
+          value:
+            - name: vlan
+              bridge: {}
+              macAddress: "02:00:00:00:00:01"
+      - equal:
+          path: spec.template.spec.networks
+          value:
+            - name: vlan
+              multus:
+                networkName: multus/vlan1021
+
+  - it: passes no host devices by default
+    template: virtualmachine.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.domain.devices.hostDevices
+
+  - it: passes the USB devices through
+    template: virtualmachine.yaml
+    set:
+      usbDevices:
+        - usb-device.example/skyconnect
+        - usb-device.example/zwave
+    asserts:
+      - equal:
+          path: spec.template.spec.domain.devices.hostDevices
+          value:
+            - name: usb0
+              deviceName: usb-device.example/skyconnect
+            - name: usb1
+              deviceName: usb-device.example/zwave
+
+  - it: fails without a node
+    template: virtualmachine.yaml
+    set:
+      node: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: node is required, the USB devices are plugged into one node
+
+  - it: fails without a MAC address
+    template: virtualmachine.yaml
+    set:
+      macAddress: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: macAddress is required, the DHCP lease is bound to it
+
+  - it: fails without a network
+    template: virtualmachine.yaml
+    set:
+      network: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: network is required

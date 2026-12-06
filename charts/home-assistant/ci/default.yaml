@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The version is quoted, so YAML keeps it a string.
+haosVersion: "17.3"
+node: node-1
+network: multus/vlan1021
+macAddress: "02:00:00:00:00:01"
