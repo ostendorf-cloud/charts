@@ -1,6 +1,6 @@
 name: publish
 
-# Pushes the released library chart to ghcr as an OCI chart when a release goes public. release.yaml runs
+# Pushes the released chart to ghcr as an OCI chart when a release goes public. release.yaml runs
 # release-me with the release app's token, which is what fires this event: a release created with
 # GITHUB_TOKEN would start no workflow.
 on:
@@ -11,7 +11,7 @@ permissions: {}
 
 jobs:
   # release-me stamps the version of Chart.yaml in the release pull request, so the tagged tree
-  # already carries the release version. A library chart has no image, so one job is enough.
+  # already carries the release version. A chart here has no image, so one job is enough.
   chart:
     runs-on: ubuntu-latest
     timeout-minutes: 5
