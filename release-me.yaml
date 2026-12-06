@@ -72,3 +72,8 @@ components:
     files:
       - path: charts/keycloak/Chart.yaml
         updater: helm
+  kubevirt:
+    path: charts/kubevirt
+    files:
+      - path: charts/kubevirt/Chart.yaml
+        updater: helm

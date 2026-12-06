@@ -1,0 +1,59 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+apiVersion: kubevirt.io/v1
+kind: KubeVirt
+metadata:
+  name: kubevirt
+  # virt-operator only reconciles a KubeVirt resource in its own namespace, so
+  # this release must be installed into the operator's namespace.
+  namespace: {{ .Release.Namespace }}
+spec:
+  certificateRotateStrategy: {}
+  {{- with .Values.monitorNamespace }}
+  monitorNamespace: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.monitorAccount }}
+  monitorAccount: {{ . | quote }}
+  {{- end }}
+  {{- with .Values.serviceMonitorNamespace }}
+  serviceMonitorNamespace: {{ . | quote }}
+  {{- end }}
+  configuration:
+    developerConfiguration:
+      featureGates:
+        {{- toYaml .Values.featureGates | nindent 8 }}
+    {{- if or .Values.usbHostDevices .Values.pciHostDevices }}
+    permittedHostDevices:
+      {{- with .Values.usbHostDevices }}
+      usb:
+        {{- range $name, $device := . }}
+        - resourceName: {{ printf "%s/%s" $.Values.usbResourcePrefix $name | quote }}
+          selectors:
+            {{- /* Quoted: an ID such as 0030 must not become the number 30. */}}
+            - vendor: {{ required "every USB host device needs a vendor" $device.vendor | quote }}
+              product: {{ required "every USB host device needs a product" $device.product | quote }}
+        {{- end }}
+      {{- end }}
+      {{- with .Values.pciHostDevices }}
+      {{- /*
+      pciHostDevices, not pci: the API server silently prunes an unknown field,
+      so a wrong key leaves KubeVirt with no PCI devices and no error.
+      */}}
+      pciHostDevices:
+        {{- range $name, $device := . }}
+        {{- /*
+        VENDOR:DEVICE in upper case, the way KubeVirt's host device docs write
+        it. KubeVirt only advertises a matching device that is bound to
+        vfio-pci, which the talos module does for the addresses in a node's
+        pci_passthrough (ADR 30).
+        */}}
+        - resourceName: {{ printf "%s/%s" $.Values.pciResourcePrefix $name | quote }}
+          pciVendorSelector: {{ printf "%s:%s" (required "every PCI host device needs a vendor" $device.vendor) (required "every PCI host device needs a device" $device.device) | upper | quote }}
+        {{- end }}
+      {{- end }}
+    {{- end }}
+  workloadUpdateStrategy:
+    workloadUpdateMethods:
+      {{- toYaml .Values.workloadUpdateMethods | nindent 6 }}
