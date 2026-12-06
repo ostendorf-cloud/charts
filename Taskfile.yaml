@@ -78,14 +78,21 @@ tasks:
         done
 
   lint:helm:
-    desc: Helm lint of every library chart and test chart, with each ci values set
+    desc: Helm lint of every chart and test chart, an application chart with each ci values set only
     deps: [helm:deps]
     cmds:
       - |
         set -eu
         for chart in charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
-          helm lint "${chart}"
+          if grep -q '^type: application' "${chart}Chart.yaml"; then
+            for values in "${chart}"ci/*.yaml; do
+              [ -f "${values}" ] || continue
+              helm lint "${chart}" --values "${values}"
+            done
+          else
+            helm lint "${chart}"
+          fi
         done
         for chart in test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
@@ -97,11 +104,24 @@ tasks:
         done
 
   validate:kubeconform:
-    desc: Schema validation of every test chart render, with each ci values set
+    desc: Schema validation of every chart render, with each ci values set
     deps: [helm:deps]
     cmds:
       - |
         set -euo pipefail
+        # The Gateway API kinds are not in the default schemas. The datree catalog holds their CRD schemas.
+        # Strict stays on and missing schemas stay an error.
+        catalog='https://raw.githubusercontent.com/datreeio/CRDs-catalog/main'
+        path='{{"{{.Group}}"}}/{{"{{.ResourceKind}}"}}_{{"{{.ResourceAPIVersion}}"}}.json'
+        schemas=(-schema-location default -schema-location "${catalog}/${path}")
+        for chart in charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          grep -q '^type: application' "${chart}Chart.yaml" || continue
+          for values in "${chart}"ci/*.yaml; do
+            [ -f "${values}" ] || continue
+            helm template "${chart}" --values "${values}" | kubeconform -strict -summary "${schemas[@]}"
+          done
+        done
         for chart in test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
           helm template "${chart}" | kubeconform -strict -summary
@@ -128,13 +148,20 @@ tasks:
         ln -s "${dir}" .task/helm-plugins/unittest
 
   test:helm:
-    desc: Helm unit tests of every test chart
+    desc: Helm unit tests of every test chart and application chart
     deps: [helm:deps, helm:plugins]
     env:
       HELM_PLUGINS: .task/helm-plugins
     cmds:
       - |
         set -eu
+        # An application chart has required values, so each test suite sets its own and the ci sets
+        # are rendered by lint and kubeconform.
+        for chart in charts/*/; do
+          [ -f "${chart}Chart.yaml" ] || continue
+          grep -q '^type: application' "${chart}Chart.yaml" || continue
+          helm unittest "${chart}"
+        done
         for chart in test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue
           helm unittest "${chart}"
