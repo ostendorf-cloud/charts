@@ -10,6 +10,8 @@ It installs into the namespace of the application.
 - Sends every path to one Service and port, with exceptions per path.
 - Can put the Gateway's ExternalAuth filter in front of the Service.
 - Can answer old names with a redirect to one of the hostnames, in a second route.
+- Its templates only include the helpers of the library chart `ostendorf-http-route`, a `file://` dependency.
+  The helpers and their guards are documented in the README of that chart.
 - Tests live in `charts/http-route/tests/`. The values sets in `ci/` are linted and rendered by the checks.
 
 ## Install
