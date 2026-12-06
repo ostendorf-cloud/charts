@@ -1,0 +1,92 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+`weed filer.sync.verify` is upstream's own comparison of two filers: it walks
+both from a path, reports MISSING, ONLY_IN_B, SIZE_MISMATCH and ETAG_MISMATCH as
+NDJSON, closes with a SUMMARY line, and exits 2 when it found anything. The exit
+code is what fails the job, so nothing here parses the output.
+
+-modifiedTimeAgo is why this is possible at all: the stores sync
+asynchronously, and without skipping the newest entries every run would report
+the objects written while it was walking.
+
+One pass per peer, pod 0 against each of the others. The loop keeps going after
+a failure and remembers it, so a difference between 0 and 1 does not hide one
+between 0 and 2.
+*/ -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ required "schedule is required" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # No retry: a difference is still there on the second attempt, and a filer
+      # that is down does not come back inside one. The alert is the answer, not
+      # another pass.
+      backoffLimit: 0
+      template:
+        spec:
+          restartPolicy: Never
+          automountServiceAccountToken: false
+          # nobody, like every other job here. weed reads two filers over HTTP
+          # and writes nothing but its output.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: verify
+              image: {{ required "image is required" .Values.image | quote }}
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  status=0
+                  a="${POD_PREFIX}-0.${SERVICE}:${PORT}"
+                  peer=1
+                  while [ "${peer}" -lt "${REPLICAS}" ]; do
+                    b="${POD_PREFIX}-${peer}.${SERVICE}:${PORT}"
+                    echo "== ${a} against ${b}"
+                    weed filer.sync.verify -a "${a}" -b "${b}" \
+                      -a.path "${VERIFY_PATH}" -b.path "${VERIFY_PATH}" \
+                      -modifiedTimeAgo "${SETTLE}" -jsonOutput || status=1
+                    peer=$((peer + 1))
+                  done
+                  exit "${status}"
+              env:
+                - name: SERVICE
+                  value: {{ required "filer.service is required" .Values.filer.service | quote }}
+                - name: POD_PREFIX
+                  value: {{ required "filer.podPrefix is required" .Values.filer.podPrefix | quote }}
+                - name: REPLICAS
+                  value: {{ required "filer.replicas is required" .Values.filer.replicas | quote }}
+                - name: PORT
+                  value: {{ required "filer.port is required" .Values.filer.port | quote }}
+                - name: VERIFY_PATH
+                  value: {{ required "path is required" .Values.path | quote }}
+                - name: SETTLE
+                  value: {{ required "settle is required" .Values.settle | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            # weed writes nothing here, but it keeps the root filesystem read
+            # only for the one process that might want a scratch file.
+            - name: tmp
+              emptyDir: {}

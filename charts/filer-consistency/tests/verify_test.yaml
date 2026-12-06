@@ -1,0 +1,136 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: filer-consistency
+templates:
+  - cronjob.yaml
+release:
+  name: filer-consistency
+  namespace: seaweedfs
+set:
+  image: registry.example/seaweedfs:1
+  filer:
+    service: seaweedfs-filer
+    podPrefix: seaweedfs-filer
+    replicas: 3
+    port: 8888
+tests:
+  - it: compares pod 0 against every peer and skips the newest entries
+    asserts:
+      - isKind:
+          of: CronJob
+      - equal:
+          path: spec.schedule
+          value: "0 2 * * *"
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command[2]
+          pattern: weed filer\.sync\.verify -a "\$\{a\}" -b "\$\{b\}"
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command[2]
+          pattern: -modifiedTimeAgo "\$\{SETTLE\}"
+      - matchRegex:
+          path: spec.jobTemplate.spec.template.spec.containers[0].command[2]
+          pattern: 'while \[ "\$\{peer\}" -lt "\$\{REPLICAS\}" \]'
+
+  - it: takes the addresses and the tolerances from the values
+    asserts:
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: POD_PREFIX
+            value: seaweedfs-filer
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: REPLICAS
+            value: "3"
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: VERIFY_PATH
+            value: /buckets
+      - contains:
+          path: spec.jobTemplate.spec.template.spec.containers[0].env
+          content:
+            name: SETTLE
+            value: 1h
+
+  - it: never retries a comparison
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.backoffLimit
+          value: 0
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.restartPolicy
+          value: Never
+      - equal:
+          path: spec.concurrencyPolicy
+          value: Forbid
+
+  - it: runs as nobody on a read only root
+    asserts:
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.securityContext.runAsUser
+          value: 65534
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.containers[0].securityContext.readOnlyRootFilesystem
+          value: true
+      - equal:
+          path: spec.jobTemplate.spec.template.spec.automountServiceAccountToken
+          value: false
+
+  - it: refuses to render without the filers' Service
+    set:
+      filer.service: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: filer.service is required
+
+  - it: refuses to render without an image
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: refuses to render without the pod prefix
+    set:
+      filer.podPrefix: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: filer.podPrefix is required
+
+  - it: refuses to render without a replica count
+    set:
+      filer.replicas: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: filer.replicas is required
+
+  - it: refuses to render without a port
+    set:
+      filer.port: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: filer.port is required
+
+  - it: refuses to render without a schedule
+    set:
+      schedule: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: schedule is required
+
+  - it: refuses to render without a path
+    set:
+      path: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: path is required
+
+  - it: refuses to render without a settle time
+    set:
+      settle: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: settle is required

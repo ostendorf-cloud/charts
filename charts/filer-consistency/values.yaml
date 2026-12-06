@@ -1,0 +1,49 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# A nightly comparison of the SeaweedFS filers' own metadata stores (ADR 86).
+#
+# Each filer keeps its metadata in an embedded store and follows its peers
+# through a subscription (ADR 24). A filer that is away longer than the metadata
+# log reaches back resumes past the gap and never backfills it, so its store
+# stays short of the others for good. Nothing in SeaweedFS compares the stores,
+# and the S3 Service pins a client to one filer, so a single diverged filer
+# breaks one consumer completely while everything else looks healthy.
+
+# The image carrying the weed binary. The same one the filers run, pinned by
+# tag and digest: the comparison is a weed subcommand, so a version that does
+# not know it fails the job rather than the comparison.
+image: ""
+
+# Before the nightly bucket copies, so a difference is known before the copy
+# that would trip over it.
+schedule: "0 2 * * *"
+
+filer:
+  # The headless Service that gives every filer pod a DNS name of its own, and
+  # the pods' name prefix, which is the StatefulSet's name. The job addresses
+  # <podPrefix>-<n>.<service>, because the Service itself load balances and a
+  # comparison has to reach one named filer at a time.
+  service: ""
+  podPrefix: ""
+
+  # How many filer pods there are. The job compares pod 0 against each of the
+  # others: an entry only on pod 0 is MISSING in every pair, an entry only on
+  # pod 2 is ONLY_IN_B in its own, so one pass per peer covers the set.
+  replicas: 3
+
+  # The filers' HTTP port, which filer.sync.verify talks to.
+  port: 8888
+
+# Entries modified less than this ago are skipped. The subscription is
+# asynchronous by design, so an object written seconds ago is on one filer and
+# not yet on the others, and without this every run would report that as a
+# difference.
+settle: 1h
+
+# The directory both sides are walked from. /buckets is the object data; / adds
+# the filers' own /etc, where the S3 identities the aws provider creates live
+# (ADR 33), at the price of comparing paths that change on their own.
+path: /buckets
+
+chartChecksum: ""
