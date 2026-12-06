@@ -1,0 +1,8 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: grafana-config
+description: Grafana's admin credentials from OpenBao and the dashboards fetched from upstream (ADR 47)
+type: application
+version: 0.1.0

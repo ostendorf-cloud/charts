@@ -1,0 +1,15 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The admin login and the OIDC client by path in OpenBao, and one dashboard. No credential.
+admin:
+  store: openbao-apps
+  key: grafana/admin
+oidc:
+  enabled: true
+  store: openbao-apps
+  key: grafana/oidc
+dashboards:
+  demo:
+    folder: Demo
+    json: '{"title": "Demo", "panels": []}'

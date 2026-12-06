@@ -62,3 +62,8 @@ components:
     files:
       - path: charts/gateway/Chart.yaml
         updater: helm
+  grafana-config:
+    path: charts/grafana-config
+    files:
+      - path: charts/grafana-config/Chart.yaml
+        updater: helm

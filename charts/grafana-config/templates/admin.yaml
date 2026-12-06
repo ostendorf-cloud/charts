@@ -1,0 +1,33 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The chart only names a Secret for the admin, so this is External Secrets rather
+than the injector (ADR 42). Grafana reads it once, when it creates the admin
+on its first start against an empty database.
+*/ -}}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ required "admin.secretName is required" .Values.admin.secretName }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: grafana
+spec:
+  refreshInterval: {{ required "admin.refreshInterval is required" .Values.admin.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "admin.store is required" .Values.admin.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: {{ .Values.admin.secretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: username
+      remoteRef:
+        key: {{ required "admin.key is required" .Values.admin.key | quote }}
+        property: username
+    - secretKey: password
+      remoteRef:
+        key: {{ .Values.admin.key | quote }}
+        property: password

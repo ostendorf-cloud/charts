@@ -1,0 +1,35 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Grafana's OIDC client against the Keycloak realm (ADR 52), written to OpenBao
+by the keycloak module. The chart reads it into the environment by Secret name,
+so this is External Secrets rather than the injector (ADR 42).
+*/ -}}
+{{- if .Values.oidc.enabled }}
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: {{ required "oidc.secretName is required" .Values.oidc.secretName }}
+  labels:
+    app.kubernetes.io/managed-by: {{ .Release.Service }}
+    app.kubernetes.io/part-of: grafana
+spec:
+  refreshInterval: {{ required "oidc.refreshInterval is required" .Values.oidc.refreshInterval | quote }}
+  secretStoreRef:
+    name: {{ required "oidc.store is required" .Values.oidc.store | quote }}
+    kind: ClusterSecretStore
+  target:
+    name: {{ .Values.oidc.secretName }}
+    creationPolicy: Owner
+  data:
+    - secretKey: client_id
+      remoteRef:
+        key: {{ required "oidc.key is required" .Values.oidc.key | quote }}
+        property: client_id
+    - secretKey: client_secret
+      remoteRef:
+        key: {{ .Values.oidc.key | quote }}
+        property: client_secret
+{{- end }}
