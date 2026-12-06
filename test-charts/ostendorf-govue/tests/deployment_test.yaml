@@ -1,0 +1,205 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The helpers ostendorf-govue.containerPorts, livenessProbe, readinessProbe, podSecurityContext
+# and securityContext, through the Deployment of the test chart. The env helper has its own suite.
+suite: pod basis, ports and probes
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: renders the container ports http and metrics
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: http
+              containerPort: 8080
+              protocol: TCP
+            - name: metrics
+              containerPort: 9090
+              protocol: TCP
+
+  - it: follows service.port and service.metricsPort
+    set:
+      service:
+        port: 8000
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8000
+      - equal:
+          path: spec.template.spec.containers[0].ports[1].containerPort
+          value: 9100
+
+  - it: labels the pods with the selector labels the Services and the policy select
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: ostendorf-govue
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/instance"]
+          value: RELEASE-NAME
+
+  - it: renders no probe while the test chart switch is off
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].livenessProbe
+      - notExists:
+          path: spec.template.spec.containers[0].readinessProbe
+
+  - it: probes /healthz for liveness and /readyz for readiness on the port named metrics
+    set:
+      workload:
+        probes: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet
+          value:
+            path: /healthz
+            port: metrics
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe.httpGet
+          value:
+            path: /readyz
+            port: metrics
+
+  - it: passes the timing fields of the probes on from the values
+    set:
+      workload:
+        probes: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            httpGet:
+              path: /healthz
+              port: metrics
+            initialDelaySeconds: 0
+            periodSeconds: 10
+            timeoutSeconds: 1
+            failureThreshold: 3
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            httpGet:
+              path: /readyz
+              port: metrics
+            initialDelaySeconds: 0
+            periodSeconds: 5
+            timeoutSeconds: 1
+            failureThreshold: 3
+
+  - it: lets a probe value change its timing and nothing else
+    set:
+      workload:
+        probes: true
+      probes:
+        liveness:
+          periodSeconds: 30
+          successThreshold: 1
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.periodSeconds
+          value: 30
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.successThreshold
+          value: 1
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: metrics
+
+  - it: keeps the probes on the metrics port when the metrics port changes
+    set:
+      workload:
+        probes: true
+      service:
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.httpGet.port
+          value: metrics
+      - equal:
+          path: spec.template.spec.containers[0].ports[1]
+          value:
+            name: metrics
+            containerPort: 9100
+            protocol: TCP
+
+  - it: renders the pod security context from podSecurityContext
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: renders the container security context from securityContext
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            runAsNonRoot: true
+            readOnlyRootFilesystem: true
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+            seccompProfile:
+              type: RuntimeDefault
+
+  - it: renders the termination grace period of 30 seconds
+    asserts:
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 30
+
+  - it: lets a chart add a user to the pod security context
+    set:
+      podSecurityContext:
+        fsGroup: 1000
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.fsGroup
+          value: 1000
+      - equal:
+          path: spec.template.spec.securityContext.runAsNonRoot
+          value: true
+
+  - it: fails the pod security context without a value
+    set:
+      podSecurityContext: null
+    asserts:
+      - failedTemplate:
+          errorPattern: podSecurityContext is required
+
+  - it: fails the container security context without a value
+    set:
+      securityContext: null
+    asserts:
+      - failedTemplate:
+          errorPattern: securityContext is required
+
+  - it: fails the container ports without service.port
+    set:
+      service:
+        port: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.port is required
+
+  - it: fails the container ports without service.metricsPort
+    set:
+      service:
+        metricsPort: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.metricsPort is required

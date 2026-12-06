@@ -1,0 +1,177 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The helpers ostendorf-govue.service, ostendorf-govue.metricsService, ostendorf-govue.name,
+# ostendorf-govue.fullname, ostendorf-govue.metricsServiceName, ostendorf-govue.selectorLabels and
+# ostendorf-govue.labels, through the two Service templates.
+suite: services
+templates:
+  - templates/service.yaml
+  - templates/service-metrics.yaml
+tests:
+  - it: renders the main Service as ClusterIP with only the port http
+    template: templates/service.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-govue
+      - notExists:
+          path: metadata.namespace
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 8080
+              targetPort: http
+              protocol: TCP
+
+  - it: follows service.port on the main Service and never exposes the metrics port there
+    template: templates/service.yaml
+    set:
+      service:
+        port: 8000
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 8000
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+      - notContains:
+          path: spec.ports
+          content:
+            name: metrics
+            port: 9100
+            targetPort: metrics
+            protocol: TCP
+
+  - it: never labels the main Service with the component metrics
+    template: templates/service.yaml
+    asserts:
+      - notExists:
+          path: metadata.labels["app.kubernetes.io/component"]
+
+  - it: labels the main Service with the selector labels, version, chart and manager
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: ostendorf-govue-0.0.0
+            app.kubernetes.io/managed-by: Helm
+
+  - it: selects the pods of the main Service by the selector labels only
+    template: templates/service.yaml
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+
+  - it: renders the metrics Service as ClusterIP named <fullname>-metrics with only the port metrics
+    template: templates/service-metrics.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-ostendorf-govue-metrics
+      - notExists:
+          path: metadata.namespace
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: metrics
+              port: 9090
+              targetPort: metrics
+              protocol: TCP
+
+  - it: follows service.metricsPort on the metrics Service and never exposes the main port there
+    template: templates/service-metrics.yaml
+    set:
+      service:
+        port: 8000
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.ports[0].port
+          value: 9100
+      - lengthEqual:
+          path: spec.ports
+          count: 1
+
+  - it: labels the metrics Service with the labels of the chart plus the component metrics
+    template: templates/service-metrics.yaml
+    asserts:
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/version: "0.0.0"
+            helm.sh/chart: ostendorf-govue-0.0.0
+            app.kubernetes.io/managed-by: Helm
+            app.kubernetes.io/component: metrics
+
+  - it: selects the pods of the metrics Service by the selector labels without the component
+    template: templates/service-metrics.yaml
+    asserts:
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: ostendorf-govue
+            app.kubernetes.io/instance: RELEASE-NAME
+
+  - it: cuts the name of the main Service at 63 characters without a trailing dash
+    template: templates/service.yaml
+    release:
+      # 52 characters: the cut at 63 characters leaves a dash after "ostendorf", which is trimmed.
+      name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-ostendorf
+
+  - it: keeps the suffix of the metrics Service name and differs from the main name when it is long
+    template: templates/service-metrics.yaml
+    release:
+      name: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-os-metrics
+
+  - it: fails the main Service render without service.port
+    template: templates/service.yaml
+    set:
+      service:
+        port: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.port is required
+
+  - it: fails the metrics Service render without service.metricsPort
+    template: templates/service-metrics.yaml
+    set:
+      service:
+        metricsPort: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.metricsPort is required

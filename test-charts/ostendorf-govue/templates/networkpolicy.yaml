@@ -1,0 +1,23 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+
+How an app chart adopts ostendorf-netpol next to ostendorf-govue: the selector labels and the ports
+come from the govue helpers and values, the rules from the netpol helpers. The app has no egress
+target here, so the policy holds the DNS rule only. Ingress opens the http port to any source and
+the metrics port to the scraper. A non empty ingress list makes Ingress a policy type, so the chart
+passes its own http rule too.
+*/}}
+{{- $np := .Values.networkPolicy }}
+{{- if or (not (hasKey $np "enabled")) $np.enabled }}
+{{- $ingress := list
+  (include "ostendorf-netpol.ingressRule" (dict "from" (list) "port" .Values.service.port) | fromYaml)
+  (include "ostendorf-netpol.scraperRule" (dict "from" $np.scraper.from "port" .Values.service.metricsPort) | fromYaml) }}
+{{ include "ostendorf-netpol.policy" (dict
+  "context" .
+  "name" (include "ostendorf-govue.fullname" .)
+  "labels" (include "ostendorf-govue.labels" . | fromYaml)
+  "selectorLabels" (include "ostendorf-govue.selectorLabels" . | fromYaml)
+  "egress" (list)
+  "ingress" $ingress) }}
+{{- end }}

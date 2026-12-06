@@ -1,0 +1,232 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The helper ostendorf-govue.env, through the Deployment of the test chart. The chart appends
+# EXAMPLE_APP_SETTING after the shared env, which shows that fromYamlArray reads the output.
+suite: shared env
+templates:
+  - templates/deployment.yaml
+tests:
+  - it: renders ADDR, METRICS_ADDR and LOG_LEVEL by default, then the entry of the app
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: ADDR
+              value: ":8080"
+            - name: METRICS_ADDR
+              value: ":9090"
+            - name: LOG_LEVEL
+              value: info
+            - name: EXAMPLE_APP_SETTING
+              value: demo
+
+  - it: follows the ports in ADDR and METRICS_ADDR
+    set:
+      service:
+        port: 8000
+        metricsPort: 9100
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env[0].value
+          value: ":8000"
+      - equal:
+          path: spec.template.spec.containers[0].env[1].value
+          value: ":9100"
+
+  - it: sets LOG_LEVEL and TRUSTED_PROXIES from the values
+    set:
+      logLevel: debug
+      trustedProxies: 10.0.0.0/8
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOG_LEVEL
+            value: debug
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TRUSTED_PROXIES
+            value: 10.0.0.0/8
+
+  - it: falls back to info while logLevel is empty
+    set:
+      logLevel: ""
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: LOG_LEVEL
+            value: info
+
+  - it: leaves TRUSTED_PROXIES out while it is empty
+    asserts:
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: TRUSTED_PROXIES
+            value: ""
+
+  - it: sets no OPERATOR_PAGES and no operator variable by default
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 4
+
+  - it: renders an optional operator value without operatorPages
+    set:
+      operator:
+        country: DE
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_COUNTRY
+            value: DE
+      - notContains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_PAGES
+            value: "true"
+
+  - it: renders OPERATOR_PAGES and the five required operator variables with operatorPages
+    set:
+      operatorPages: true
+      operator:
+        name: Example Operator
+        street: Example Street 1
+        postalCode: "12345"
+        city: Example City
+        email: operator@example.org
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: ADDR
+              value: ":8080"
+            - name: METRICS_ADDR
+              value: ":9090"
+            - name: LOG_LEVEL
+              value: info
+            - name: OPERATOR_PAGES
+              value: "true"
+            - name: OPERATOR_NAME
+              value: Example Operator
+            - name: OPERATOR_STREET
+              value: Example Street 1
+            - name: OPERATOR_POSTAL_CODE
+              value: "12345"
+            - name: OPERATOR_CITY
+              value: Example City
+            - name: OPERATOR_EMAIL
+              value: operator@example.org
+            - name: EXAMPLE_APP_SETTING
+              value: demo
+
+  - it: renders all 12 operator names with their values
+    set:
+      operatorPages: true
+      operator:
+        name: n
+        street: s
+        postalCode: p
+        city: c
+        email: e
+        country: co
+        phone: ph
+        representative: r
+        register: rg
+        vatId: v
+        contentResponsible: cr
+        dataProtection: dp
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.containers[0].env
+          count: 17
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_COUNTRY
+            value: co
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_PHONE
+            value: ph
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_REPRESENTATIVE
+            value: r
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_REGISTER
+            value: rg
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_VAT_ID
+            value: v
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_CONTENT_RESPONSIBLE
+            value: cr
+      - contains:
+          path: spec.template.spec.containers[0].env
+          content:
+            name: OPERATOR_DATA_PROTECTION
+            value: dp
+
+  - it: fails with operatorPages and no operator value, naming all five
+    set:
+      operatorPages: true
+    asserts:
+      - failedTemplate:
+          errorMessage: >-
+            operatorPages is true, so these values must not be empty: operator.name, operator.street,
+            operator.postalCode, operator.city, operator.email
+
+  - it: fails with operatorPages and one required value empty, naming only that one
+    set:
+      operatorPages: true
+      operator:
+        name: Example Operator
+        street: Example Street 1
+        postalCode: "12345"
+        city: ""
+        email: operator@example.org
+    asserts:
+      - failedTemplate:
+          errorMessage: "operatorPages is true, so these values must not be empty: operator.city"
+
+  - it: fails with operatorPages and a required value of blanks only
+    set:
+      operatorPages: true
+      operator:
+        name: "   "
+        street: Example Street 1
+        postalCode: "12345"
+        city: Example City
+        email: operator@example.org
+    asserts:
+      - failedTemplate:
+          errorMessage: "operatorPages is true, so these values must not be empty: operator.name"
+
+  - it: fails the env without service.port
+    set:
+      service:
+        port: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.port is required
+
+  - it: fails the env without service.metricsPort
+    set:
+      service:
+        metricsPort: null
+    asserts:
+      - failedTemplate:
+          errorPattern: service.metricsPort is required
