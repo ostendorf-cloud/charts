@@ -1,5 +1,11 @@
 # Changelog
 
+## [v0.4.0](https://github.com/ostendorf-cloud/charts/compare/ostendorf-netpol/v0.3.0...ostendorf-netpol/v0.4.0) (2026-12-06)
+
+### Breaking Changes
+
+- **ostendorf-netpol:** move scraping to a dedicated metrics port and Service ([#20](https://github.com/ostendorf-cloud/charts/pull/20))
+
 ## v0.3.0 (2026-12-06)
 
 ### Features
