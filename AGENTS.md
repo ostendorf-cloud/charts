@@ -37,6 +37,7 @@ task check
 
 - A helper name starts with the chart name, so two library charts never collide.
 - A library helper renders no namespace and no CRD. An application chart renders its own objects.
+  The exception is `ostendorf-http-route`, which renders the `HTTPRoute` for a namespace its caller passes (ADR 0002).
 - A helper that offers a choice documents its values under the chart's `README.md`.
 - Every helper has a helm-unittest case in a test chart, and every render-time `fail` has a
   must-fail case. An application chart tests its own templates in its `tests/`. See `helm-chart`.
@@ -75,7 +76,8 @@ task check
   Other repositories use them. Never delete or move them. The component `ostendorf-netpol` starts at 0.3.0.
 - Every `task` call in CI passes `--trusted-hosts github.com`, because of the remote include.
 - A new chart adds a component with its path and its `Chart.yaml` under the helm updater to `release-me.yaml`.
-- No `docs/adr` exists until a record needs one. Concept docs are under `docs/concepts`.
+- Decisions are recorded under `docs/adr`. Concept docs are under `docs/concepts`.
+- `charts/http-route` depends on `ostendorf-http-route` through `file://`. `helm:deps` and `publish.yaml` build it.
 
 ## Deviations
 

@@ -1,6 +1,6 @@
 # 0001 Render the HTTPRoute from a library helper
 
-Status: accepted
+Status: superseded by 0002
 Date: 2026-12-06
 
 Concept: [Move the old charts into this repository](../concepts/charts-migration.md)
