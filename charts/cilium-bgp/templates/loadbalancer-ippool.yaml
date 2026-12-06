@@ -1,0 +1,17 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- if not .Values.loadBalancerBlocks }}
+{{- fail "loadBalancerBlocks must contain at least one block, otherwise no service can get an address" }}
+{{- end }}
+apiVersion: cilium.io/v2
+kind: CiliumLoadBalancerIPPool
+metadata:
+  name: default
+spec:
+  blocks:
+    {{- range .Values.loadBalancerBlocks }}
+    - start: {{ required "each load balancer block needs a start" .start | quote }}
+      stop: {{ required "each load balancer block needs a stop" .stop | quote }}
+    {{- end }}

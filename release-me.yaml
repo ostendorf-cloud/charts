@@ -37,3 +37,8 @@ components:
     files:
       - path: charts/cert-manager-issuers/Chart.yaml
         updater: helm
+  cilium-bgp:
+    path: charts/cilium-bgp
+    files:
+      - path: charts/cilium-bgp/Chart.yaml
+        updater: helm

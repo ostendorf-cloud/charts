@@ -1,0 +1,14 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Documentation addresses and private ASNs, IPv4 and IPv6.
+loadBalancerBlocks:
+  - start: 192.0.2.1
+    stop: 192.0.2.254
+  - start: 2001:db8::1
+    stop: 2001:db8::ffff
+bgp:
+  clusterASN: 64512
+  peerASN: 64513
+  peerAddress: 198.51.100.1
+  peerAddressV6: 2001:db8:1::1

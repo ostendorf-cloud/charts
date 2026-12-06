@@ -1,0 +1,28 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+# Only LoadBalancer addresses are advertised. Pod CIDRs stay inside the
+# cluster: native routing already handles pod to pod on the shared L2, and the
+# router has no reason to know them.
+apiVersion: cilium.io/v2
+kind: CiliumBGPAdvertisement
+metadata:
+  name: services
+  labels:
+    advertise: services
+spec:
+  advertisements:
+    - advertisementType: Service
+      service:
+        addresses:
+          - LoadBalancerIP
+      # Every LoadBalancer service. The selector matches Service labels, and
+      # without a match nothing is advertised at all. NotIn on a label no
+      # service carries is the form the Cilium docs give for selecting all.
+      selector:
+        matchExpressions:
+          - key: bgp.cilium.io/never-used
+            operator: NotIn
+            values:
+              - never-used-value

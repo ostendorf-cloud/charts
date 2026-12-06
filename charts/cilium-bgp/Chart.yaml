@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: cilium-bgp
+description: >-
+  LoadBalancer address pool and BGP peering for Cilium. Hands out service
+  addresses and advertises them to the router, replacing MetalLB.
+type: application
+version: 0.1.0

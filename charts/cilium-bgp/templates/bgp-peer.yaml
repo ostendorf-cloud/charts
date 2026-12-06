@@ -1,0 +1,62 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+One peer config per address family. Each family gets its own session to the
+router's address in that family, so IPv6 routes carry native IPv6 next hops
+instead of IPv4 mapped ones.
+*/ -}}
+apiVersion: cilium.io/v2
+kind: CiliumBGPPeerConfig
+metadata:
+  name: router
+spec:
+  families:
+    - afi: ipv4
+      safi: unicast
+      advertisements:
+        matchLabels:
+          advertise: services
+{{- if .Values.bgp.peerAddressV6 }}
+---
+apiVersion: cilium.io/v2
+kind: CiliumBGPPeerConfig
+metadata:
+  name: router-v6
+spec:
+  families:
+    - afi: ipv6
+      safi: unicast
+      advertisements:
+        matchLabels:
+          advertise: services
+{{- end }}
+---
+# Every selected node peers the router itself, so a service address is
+# advertised from each node that can serve it and withdrawn when the node goes.
+# A second router means a second pair of entries under peers.
+apiVersion: cilium.io/v2
+kind: CiliumBGPClusterConfig
+metadata:
+  name: router
+spec:
+  nodeSelector:
+    matchLabels:
+      {{- toYaml .Values.bgp.nodeSelector | nindent 6 }}
+  bgpInstances:
+    - name: router
+      localASN: {{ required "bgp.clusterASN is required" .Values.bgp.clusterASN | int64 }}
+      peers:
+        - name: router
+          peerASN: {{ required "bgp.peerASN is required" .Values.bgp.peerASN | int64 }}
+          peerAddress: {{ required "bgp.peerAddress is required" .Values.bgp.peerAddress | quote }}
+          peerConfigRef:
+            name: router
+        {{- if .Values.bgp.peerAddressV6 }}
+        - name: router-v6
+          peerASN: {{ .Values.bgp.peerASN | int64 }}
+          peerAddress: {{ .Values.bgp.peerAddressV6 | quote }}
+          peerConfigRef:
+            name: router-v6
+        {{- end }}

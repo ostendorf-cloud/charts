@@ -1,0 +1,30 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Address ranges handed out to LoadBalancer services.
+#
+# loadBalancerBlocks:
+#   - start: 10.120.0.1
+#     stop: 10.120.255.254
+#   - start: fd00:10:120::1
+#     stop: fd00:10:120::ffff
+#
+# A Service only gets an address from both families with ipFamilyPolicy
+# PreferDualStack or RequireDualStack.
+loadBalancerBlocks: []
+
+bgp:
+  # ASNs are cast to int64 in the templates. Helm reads numbers in values as
+  # float64, and a 32 bit ASN such as 4200000000 would otherwise render as
+  # 4.2e+09.
+  clusterASN: null
+  peerASN: null
+  peerAddress: ""
+  # The router's IPv6 address. Set, it adds a second session carrying IPv6
+  # LoadBalancer routes. Empty keeps BGP IPv4 only.
+  peerAddressV6: ""
+
+  # Nodes that peer the router. All three nodes are control plane, so this
+  # selects every node.
+  nodeSelector:
+    node-role.kubernetes.io/control-plane: ""
