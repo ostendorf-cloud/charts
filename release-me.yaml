@@ -67,3 +67,8 @@ components:
     files:
       - path: charts/grafana-config/Chart.yaml
         updater: helm
+  keycloak:
+    path: charts/keycloak
+    files:
+      - path: charts/keycloak/Chart.yaml
+        updater: helm
