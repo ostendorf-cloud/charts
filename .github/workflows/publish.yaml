@@ -1,6 +1,6 @@
 name: publish
 
-# Pushes the library chart to ghcr as an OCI chart when a release goes public. release.yaml runs
+# Pushes the released library chart to ghcr as an OCI chart when a release goes public. release.yaml runs
 # release-me with the release app's token, which is what fires this event: a release created with
 # GITHUB_TOKEN would start no workflow.
 on:
@@ -31,16 +31,35 @@ jobs:
           install_args: helm
           cache: false
 
-      - name: Package the chart
-        run: helm package charts/ostendorf-netpol
-
-      - name: Verify the packaged chart version matches the release
+      # release-me tags a component as <chart>/v<version>, so the tag names the one chart to push.
+      # The tag is matched in full, and the chart must exist in the tagged tree. The releases
+      # v0.1.0 and v0.2.0 predate this shape and are never pushed again from here.
+      - name: Resolve the chart and version from the tag
         env:
           TAG_NAME: ${{ github.event.release.tag_name }}
         run: |
-          version="${TAG_NAME#v}"
-          if [ ! -f "ostendorf-netpol-${version}.tgz" ]; then
-            echo "packaged chart version does not match the release version ${version}: found $(ls ostendorf-netpol-*.tgz)" >&2
+          pattern='^([a-z0-9][a-z0-9-]*)/v([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)$'
+          if ! [[ "${TAG_NAME}" =~ ${pattern} ]]; then
+            echo "release tag ${TAG_NAME} does not look like <chart>/v<major>.<minor>.<patch>[-<pre-release>]" >&2
+            exit 1
+          fi
+          chart="${BASH_REMATCH[1]}"
+          if [ ! -f "charts/${chart}/Chart.yaml" ]; then
+            echo "release tag ${TAG_NAME} names no chart: charts/${chart}/Chart.yaml does not exist" >&2
+            exit 1
+          fi
+          {
+            echo "CHART=${chart}"
+            echo "VERSION=${BASH_REMATCH[2]}"
+          } >> "${GITHUB_ENV}"
+
+      - name: Package the chart
+        run: helm package "charts/${CHART}"
+
+      - name: Verify the packaged chart version matches the release
+        run: |
+          if [ ! -f "${CHART}-${VERSION}.tgz" ]; then
+            echo "packaged chart version does not match the release version ${VERSION}: found $(ls "${CHART}"-*.tgz)" >&2
             exit 1
           fi
 
@@ -51,8 +70,4 @@ jobs:
         run: echo "${GITHUB_TOKEN}" | helm registry login ghcr.io -u "${GITHUB_ACTOR}" --password-stdin
 
       - name: Push the chart
-        env:
-          TAG_NAME: ${{ github.event.release.tag_name }}
-        run: |
-          version="${TAG_NAME#v}"
-          helm push "ostendorf-netpol-${version}.tgz" "${CHART_REGISTRY}"
+        run: helm push "${CHART}-${VERSION}.tgz" "${CHART_REGISTRY}"
