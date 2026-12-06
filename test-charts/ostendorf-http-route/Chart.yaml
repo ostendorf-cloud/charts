@@ -1,0 +1,15 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: ostendorf-http-route
+description: >-
+  Test chart of the ostendorf-http-route library chart. It is never published.
+type: application
+version: 0.0.0
+appVersion: 0.0.0
+dependencies:
+  - name: ostendorf-http-route
+    # Any version, prereleases included, so a release of the library never breaks this path.
+    version: ">=0.0.0-0"
+    repository: file://../../charts/ostendorf-http-route

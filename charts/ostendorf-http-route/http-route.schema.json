@@ -1,0 +1,13 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ostendorf-http-route values",
+  "description": "The shared route values. A chart copies the property it uses into its own values.schema.json, at the level where it keeps the route values.",
+  "type": "object",
+  "properties": {
+    "redirectStatusCode": {
+      "description": "Status code of the redirect route for the old names. Only 301 and 302 are allowed.",
+      "type": "integer",
+      "enum": [301, 302]
+    }
+  }
+}

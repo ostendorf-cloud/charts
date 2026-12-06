@@ -1,0 +1,21 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: ostendorf-http-route
+description: >-
+  Named templates for an HTTPRoute that publishes one Service through its listeners on the shared
+  Gateway, and for the redirect route of old names.
+type: library
+# version is stamped by release-me on every release, see release-me.yaml.
+version: 0.1.0
+home: https://github.com/ostendorf-cloud/charts
+sources:
+  - https://github.com/ostendorf-cloud/charts
+maintainers:
+  - name: Simon Ostendorf
+    email: github@simon-ostendorf.de
+keywords:
+  - httproute
+  - gateway-api
+  - library
