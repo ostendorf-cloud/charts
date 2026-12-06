@@ -77,3 +77,8 @@ components:
     files:
       - path: charts/kubevirt/Chart.yaml
         updater: helm
+  longhorn-backups:
+    path: charts/longhorn-backups
+    files:
+      - path: charts/longhorn-backups/Chart.yaml
+        updater: helm
