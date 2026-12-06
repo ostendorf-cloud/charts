@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: web-app
+description: >-
+  A stateless HTTP application from a single image: a Deployment, its Service
+  for the Gateway route, and optionally a ServiceAccount and a
+  PodDisruptionBudget. For the docker host apps that have no chart of their own
+  (milestone 08, ADR 54).
+type: application
+version: 0.1.0

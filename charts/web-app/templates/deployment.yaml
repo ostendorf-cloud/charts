@@ -1,0 +1,171 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- $port := required "containerPort is required" .Values.containerPort | int }}
+{{- if lt $port 1 }}
+{{- fail "containerPort is required" }}
+{{- end }}
+{{- if and .Values.serviceAccount.create (not .Values.serviceAccount.name) }}
+{{- fail "serviceAccount.name is required when serviceAccount.create is set" }}
+{{- end }}
+{{- if and .Values.secretEnv.templates (not .Values.secretEnv.variables) }}
+{{- fail "secretEnv.templates need secretEnv.variables to compose from" }}
+{{- end }}
+{{- if not (has .Values.strategy (list "RollingUpdate" "Recreate")) }}
+{{- fail "strategy is RollingUpdate or Recreate" }}
+{{- end }}
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: {{ .Values.replicas | int }}
+  strategy:
+    type: {{ .Values.strategy }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: {{ .Release.Name }}
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- /*
+      nginx reads real-ip.conf only at start, so a changed range rolls the pods.
+      */}}
+      {{- $annotations := deepCopy .Values.podAnnotations }}
+      {{- if .Values.realIp.trustedCidrs }}
+      {{- $_ := set $annotations "checksum/real-ip" (include (print $.Template.BasePath "/configmap.yaml") . | sha256sum) }}
+      {{- end }}
+      {{- with $annotations }}
+      annotations:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+    spec:
+      {{- if .Values.serviceAccount.create }}
+      serviceAccountName: {{ .Values.serviceAccount.name }}
+      automountServiceAccountToken: true
+      {{- else }}
+      automountServiceAccountToken: false
+      {{- end }}
+      enableServiceLinks: false
+      {{- if .Values.imagePullSecret.store }}
+      imagePullSecrets:
+        - name: {{ .Release.Name }}-pull
+      {{- end }}
+      {{- with .Values.podSecurityContext }}
+      securityContext:
+        {{- toYaml . | nindent 8 }}
+      {{- end }}
+      {{- /*
+      Spread over nodes where possible, never required: a pair on a single
+      schedulable node still starts.
+      */}}
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ .Release.Name }}
+              app.kubernetes.io/instance: {{ .Release.Name }}
+      {{- if or .Values.emptyDirs .Values.secretVolumes .Values.realIp.trustedCidrs }}
+      volumes:
+        {{- range .Values.emptyDirs }}
+        - name: {{ required "every emptyDir needs a name" .name }}
+          emptyDir:
+            sizeLimit: {{ required "every emptyDir needs a sizeLimit" .sizeLimit }}
+        {{- end }}
+        {{- range .Values.secretVolumes }}
+        - name: {{ required "every secretVolume needs a name" .name }}
+          secret:
+            secretName: {{ required "every secretVolume needs a secretName" .secretName }}
+            defaultMode: 0440
+        {{- end }}
+        {{- if .Values.realIp.trustedCidrs }}
+        - name: real-ip
+          configMap:
+            name: {{ .Release.Name }}-real-ip
+        {{- end }}
+      {{- end }}
+      containers:
+        - name: {{ .Release.Name }}
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          {{- with .Values.args }}
+          args:
+            {{- range . }}
+            - {{ . | quote }}
+            {{- end }}
+          {{- end }}
+          ports:
+            - name: http
+              containerPort: {{ $port }}
+              protocol: TCP
+          {{- with .Values.env }}
+          env:
+            {{- range . }}
+            - name: {{ required "every env entry needs a name" .name }}
+              value: {{ .value | toString | quote }}
+            {{- end }}
+          {{- end }}
+          {{- if .Values.secretEnv.variables }}
+          envFrom:
+            - secretRef:
+                name: {{ .Release.Name }}-env
+          {{- end }}
+          {{- if or .Values.emptyDirs .Values.secretVolumes .Values.realIp.trustedCidrs }}
+          volumeMounts:
+            {{- range .Values.emptyDirs }}
+            - name: {{ .name }}
+              mountPath: {{ required "every emptyDir needs a mountPath" .mountPath }}
+            {{- end }}
+            {{- range .Values.secretVolumes }}
+            - name: {{ .name }}
+              mountPath: {{ required "every secretVolume needs a mountPath" .mountPath }}
+              readOnly: true
+            {{- end }}
+            {{- /*
+            One file into the image's conf.d, which stays writable for images
+            that render their own config there at start.
+            */}}
+            {{- if .Values.realIp.trustedCidrs }}
+            - name: real-ip
+              mountPath: /etc/nginx/conf.d/real-ip.conf
+              subPath: real-ip.conf
+              readOnly: true
+            {{- end }}
+          {{- end }}
+          {{- if gt (.Values.startupProbe.failureThreshold | int) 0 }}
+          startupProbe:
+            httpGet:
+              path: {{ .Values.probePath }}
+              port: http
+            periodSeconds: {{ .Values.startupProbe.periodSeconds | int }}
+            failureThreshold: {{ .Values.startupProbe.failureThreshold | int }}
+          {{- end }}
+          readinessProbe:
+            httpGet:
+              path: {{ .Values.readinessProbePath | default .Values.probePath }}
+              port: http
+            periodSeconds: 10
+          livenessProbe:
+            httpGet:
+              path: {{ .Values.probePath }}
+              port: http
+            periodSeconds: 30
+            failureThreshold: 3
+          {{- with .Values.containerSecurityContext }}
+          securityContext:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}

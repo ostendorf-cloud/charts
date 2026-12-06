@@ -1,0 +1,36 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The application's own metrics, scraped by the collector's Target Allocator like
+every other ServiceMonitor (ADR 48, ADR 60). The job label becomes the Service
+name, which is the release name, and the series also carry service and pod.
+
+Only for an image that serves its metrics on the same port as its application,
+which is the case this chart exists for: Gotenberg answers /prometheus/metrics
+on its API port (ADR 78). An app with a port of its own needs a chart of its
+own, or this one needs a second port first.
+*/ -}}
+{{- if .Values.metrics.enabled }}
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  namespaceSelector:
+    matchNames:
+      - {{ .Release.Namespace }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  endpoints:
+    - port: http
+      path: {{ required "metrics.path is required when metrics are enabled" .Values.metrics.path | quote }}
+      interval: {{ .Values.metrics.interval }}
+{{- end }}
