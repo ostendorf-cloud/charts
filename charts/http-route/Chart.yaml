@@ -7,7 +7,7 @@ description: >-
   An HTTPRoute publishing one Service through its listener on the shared
   Gateway. Installed into the application's namespace.
 type: application
-version: 0.1.0
+version: 0.2.0
 dependencies:
   - name: ostendorf-http-route
     # Any version, prereleases included, so a release of the library never breaks this path.
