@@ -66,29 +66,36 @@ Status: draft for review, issue 2.
 ### Decision for the scraper and the ServiceMonitor
 
 - Issue 9, approved 2026-12-04.
-  Every app serves `/metrics` on its own port and has its own Service for it.
+  Every app serves `/metrics` on the admin port 8081 through govue and names the Service port `admin`.
   The Ingress never routes it. Prometheus needs a ServiceMonitor, and the NetworkPolicy must admit the scraper.
-- Amended 2026-12-06 by the owner, issue 17: there is no admin port. The metrics port is 9090 and every name is `metrics`.
-  The metrics Service is `<fullname>-metrics`, of type `ClusterIP`, with only the port `metrics`.
-  It carries the selector labels of the chart plus `app.kubernetes.io/component: metrics`. The main Service never does.
-  The rule holds for every repository.
-- `ostendorf-netpol.scraperRule` renders one ingress rule: TCP on the metrics port, default 9090, from the peers of `from`.
+- `ostendorf-netpol.scraperRule` renders one ingress rule: TCP on the admin port, default 8081, from the peers of `from`.
   It builds on `ingressRule`.
 - The value is `networkPolicy.scraper.from`, a raw peer list. The default is the namespace `monitoring`,
   selected by the label `kubernetes.io/metadata.name`.
   The default lives in `networkpolicy.values.yaml`, as the DNS default does.
 - An empty `from` fails the render. `ingressRule` treats an empty list as any source,
-  which would open the metrics port to every pod. A chart that wants no scraper rule skips the call.
+  which would open the admin port to every pod. A chart that wants no scraper rule skips the call.
 - A ServiceMonitor is a CRD object, and a helper renders no CRD. The shared shape is a values contract and a reference template.
   - `metrics.serviceMonitor.enabled` (false), `interval` and `labels`, in `metrics.values.yaml` and `metrics.schema.json`.
-  - The endpoint is the port `metrics` of the metrics Service and the path `/metrics`.
-    The ServiceMonitor selects that Service by the selector labels plus the component label.
-  - The reference templates are `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`
-    and `service-metrics.yaml`. An app chart copies them.
+  - The endpoint is the port `admin` and the path `/metrics`.
+  - The reference template is `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`. An app chart copies it.
 - Both keys are additive. A chart that copies neither renders as before.
-- The namespace `monitoring` and the port 9090 are unverified defaults. An operator overrides them through values.
+- The namespace `monitoring` and the port 8081 are unverified defaults. An operator overrides them through values.
 - Adding the rule and the ServiceMonitor to an app chart is one issue per chart.
   Enabling the monitors belongs to the infrastructure repository.
+
+#### Amendment 2026-12-06, issue 17
+
+- The owner removed the admin port. The metrics port is 9090 and every name is `metrics`.
+  The decision above holds with the admin port 8081 read as the metrics port 9090 and the name `admin` read as `metrics`.
+- The metrics Service is `<fullname>-metrics`, of type `ClusterIP`, with only the port `metrics`.
+  It carries the selector labels of the chart plus `app.kubernetes.io/component: metrics`. The main Service never does.
+  The rule holds for every repository.
+- The ServiceMonitor endpoint is the port `metrics` of the metrics Service and the path `/metrics`.
+  It selects that Service by the selector labels plus the component label.
+- The reference templates are `test-charts/ostendorf-netpol/templates/servicemonitor.yaml`
+  and `service-metrics.yaml`. An app chart copies them.
+- `scraperRule` defaults to port 9090. The 9090 default is as unverified as the 8081 default was.
 
 ## Alternatives
 
