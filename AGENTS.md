@@ -37,7 +37,7 @@ task check
 - Every helper has a helm-unittest case in a test chart, and every render-time `fail` has a
   must-fail case. See `helm-chart`.
 - A chart's `Chart.yaml` version and its changelog belong to release-me. Never edit them by hand.
-- A published chart is an OCI artifact on ghcr. `publish.yaml` pushes `charts/ostendorf-netpol` on a published release.
+- A published chart is an OCI artifact on ghcr. `publish.yaml` pushes the chart a published release tag names.
 - Open: the ghcr package of `charts/ostendorf-netpol` needs the repository name and package permission of
   infrastructure issue 8. Until then the push fails. Never change settings from here.
 
@@ -62,10 +62,13 @@ task check
 - The `license` job checks the header of every YAML file under `charts/` and `test-charts/` and of
   `Taskfile.yaml`. A template file under `test-charts/` carries the header inside a Go template comment.
 - `release.yaml` runs release-me, `renovate.yaml` runs Renovate. Both use the apps of the organisation.
-- `publish.yaml` pushes the packaged `charts/ostendorf-netpol` to ghcr when a release is published.
-  A second library chart needs its own step there.
+- `publish.yaml` pushes the packaged chart to ghcr when a release is published. The release tag
+  `<chart>/v<version>` names the chart, so a second library chart needs no step there.
+- Every library chart is released on its own, one release-me component per chart, as in the images repository.
+- The tags `v0.1.0` and `v0.2.0`, their releases, their OCI charts and the root `CHANGELOG.md` stay.
+  Other repositories use them. Never delete or move them. The component `ostendorf-netpol` starts at 0.3.0.
 - Every `task` call in CI passes `--trusted-hosts github.com`, because of the remote include.
-- A new library chart adds its `Chart.yaml` to `release-me.yaml` with the helm updater.
+- A new library chart adds a component with its path and its `Chart.yaml` under the helm updater to `release-me.yaml`.
 - No `docs/adr` exists until a record needs one. Concept docs are under `docs/concepts`.
 
 ## Deviations

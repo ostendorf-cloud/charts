@@ -6,8 +6,8 @@ Shared Helm library charts of the ostendorf.cloud projects.
 
 - Holds library charts: named templates that application charts include instead of copying.
 - Lints, renders and unit tests each library chart through a test chart that depends on it.
-- Releases through release-me. Each library chart adds its `Chart.yaml` to `release-me.yaml`.
-- Pushes `ostendorf-netpol` to ghcr as an OCI chart when a release is published.
+- Releases through release-me, one component per library chart, tagged `<chart>/v<version>`.
+- Pushes the released chart to ghcr as an OCI chart when a release is published.
 
 ## Install
 
