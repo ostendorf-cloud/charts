@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: cert-manager-issuers
+description: >-
+  Let's Encrypt ClusterIssuers solving DNS01 challenges through Cloudflare, and
+  the Secret holding the Cloudflare API token they use.
+type: application
+version: 0.1.0

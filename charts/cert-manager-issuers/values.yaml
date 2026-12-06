@@ -1,0 +1,23 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Cloudflare API token with Zone:DNS:Edit and Zone:Zone:Read, read from OpenBao
+# by External Secrets and written into the Secret cloudflare-api-token
+# (ADR 42). Required: without it no certificate is ever issued.
+#
+# store is the ClusterSecretStore of the token's kv mount, key the path inside
+# it and property the field to read. No value is ever passed to this chart.
+cloudflareToken:
+  store: ""
+  key: ""
+  property: api_token
+  refreshInterval: 1h
+
+# DNS zones the issuers solve challenges for. Required, from acme_dns_zones in
+# the helm module. A certificate for a name outside them fails instead of
+# trying the token on a zone it cannot edit.
+#
+# dnsZones:
+#   - ostendorf.cloud
+#   - ostendorf.systems
+dnsZones: []

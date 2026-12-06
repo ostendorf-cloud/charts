@@ -32,3 +32,8 @@ components:
     files:
       - path: charts/cdi/Chart.yaml
         updater: helm
+  cert-manager-issuers:
+    path: charts/cert-manager-issuers
+    files:
+      - path: charts/cert-manager-issuers/Chart.yaml
+        updater: helm
