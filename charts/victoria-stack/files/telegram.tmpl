@@ -1,0 +1,42 @@
+{{- /* Alertmanager's Telegram message, parse mode HTML (ADR 49). Read by
+alerting.yaml as a file, so Helm leaves these templates alone. Everything from
+a label or an annotation is html escaped, or one "<" makes Telegram refuse the
+whole message.
+
+At most $max alerts, each summary cut to $maxSummary characters. Telegram
+refuses a message over 4096 runes, Alertmanager truncates it blindly, and on
+2026-10-08 a group of 172 alerts was cut inside an <i> pair: Telegram answered
+400 "Can't find end tag", every retry rebuilt the same message, and the group
+was never delivered (docs/pitfalls.md). The header carries the full count, so
+nothing is hidden, only the detail of the rest. */ -}}
+{{- $max := 10 -}}
+{{- $maxSummary := 180 -}}
+{{- if eq .Status "resolved" -}}
+<b>RESOLVED</b>
+{{- else if eq .CommonLabels.severity "critical" -}}
+<b>CRITICAL</b>
+{{- else if eq .CommonLabels.severity "warning" -}}
+<b>WARNING</b>
+{{- else -}}
+<b>{{ .CommonLabels.severity | toUpper | html }}</b>
+{{- end }} <b>{{ .CommonLabels.alertname | html }}</b>{{ if gt (len .Alerts) 1 }} ({{ len .Alerts }}){{ end }}
+{{ range $index, $alert := .Alerts }}
+{{- if lt $index $max }}
+{{- /* Cut before escaping: html expands characters and would push the cut
+past the budget. (?s) so a summary with newlines is cut like any other. */}}
+{{- $summary := or $alert.Annotations.summary $alert.Annotations.description }}
+- {{ $summary | reReplaceAll "(?s)^(.{0,180}).*$" "$1" | html }}
+{{- /* Where it is: the namespace, and the object it is about. kube-state-metrics
+alerts carry the exporter's own pod as pod, so a Job, CronJob, workload or
+claim comes first, then the pod, node or target. */}}
+{{- $ns := or $alert.Labels.namespace $alert.Labels.k8s_namespace_name }}
+{{- $obj := or $alert.Labels.job_name $alert.Labels.cronjob $alert.Labels.deployment $alert.Labels.statefulset $alert.Labels.daemonset $alert.Labels.persistentvolumeclaim $alert.Labels.pod $alert.Labels.node $alert.Labels.instance }}
+{{- if or $ns $obj }}
+  <i>{{ with $ns }}{{ . | html }}{{ end }}{{ if and $ns $obj }} {{ end }}{{ with $obj }}{{ . | html }}{{ end }}</i>{{ end }}
+{{- end }}
+{{- end }}
+{{- if gt (len .Alerts) $max }}
+
+<b>…</b> only the first {{ $max }} are listed
+{{- end }}
+{{ with .CommonAnnotations.runbook_url }}<a href="{{ . }}">Runbook</a> | {{ end }}<a href="https://monitoring.ostendorf.cloud/alerting/list">Grafana</a>

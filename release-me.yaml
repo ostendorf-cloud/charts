@@ -112,3 +112,8 @@ components:
     files:
       - path: charts/otel-collectors/Chart.yaml
         updater: helm
+  victoria-stack:
+    path: charts/victoria-stack
+    files:
+      - path: charts/victoria-stack/Chart.yaml
+        updater: helm
