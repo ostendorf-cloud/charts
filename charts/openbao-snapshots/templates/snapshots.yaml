@@ -1,0 +1,203 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Two CronJobs, the same split as the etcd snapshots in the backup chart (ADR 40):
+one takes the snapshot and uploads it offsite, one deletes what is older than
+the retention.
+
+The snapshot is taken by an init container running the bao CLI and lands on an
+emptyDir; the main container uploads that directory with rclone. Init container
+rather than a second container, because the two have to run in order and a pod's
+containers do not.
+
+Straight to the offsite bucket, not through SeaweedFS: the store every other
+workload depends on should not depend on another workload to be backed up.
+
+A Raft snapshot is encrypted by OpenBao's own barrier, so what ends up at
+Hetzner is worth nothing without the unseal key (ADR 41), unlike every other
+backup there. That also means it is worth nothing to us if the unseal key is
+lost.
+*/ -}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ required "schedule is required" .Values.schedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 3
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      # A sealed OpenBao fails the login. Two retries, then wait for the next
+      # schedule rather than restarting against a store nobody has unsealed yet.
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          serviceAccountName: {{ .Release.Name }}
+          # Needed, unlike everywhere else here: the token is the JWT the
+          # Kubernetes auth method logs this job in with. It is not used to call
+          # the Kubernetes API.
+          automountServiceAccountToken: true
+          # nobody, as every other job here runs. Neither the bao CLI nor rclone
+          # needs a home directory: the token comes from the environment and the
+          # remote from RCLONE_CONFIG_* variables.
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          initContainers:
+            - name: snapshot
+              image: {{ required "baoImage is required" .Values.baoImage | quote }}
+              command:
+                - /bin/sh
+                - -ec
+                - |
+                  BAO_TOKEN="$(bao write -field=token \
+                    "auth/${BAO_AUTH_PATH}/login" \
+                    "role=${BAO_ROLE}" \
+                    jwt=@/var/run/secrets/kubernetes.io/serviceaccount/token)"
+                  export BAO_TOKEN
+                  bao operator raft snapshot save \
+                    "/snapshots/openbao-$(date -u +%Y%m%dT%H%M%SZ).snap"
+              env:
+                - name: BAO_ADDR
+                  value: {{ required "baoAddr is required" .Values.baoAddr | quote }}
+                - name: BAO_AUTH_PATH
+                  value: {{ required "authPath is required" .Values.authPath | quote }}
+                - name: BAO_ROLE
+                  value: {{ required "role is required" .Values.role | quote }}
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: snapshots
+                  mountPath: /snapshots
+                - name: tmp
+                  mountPath: /tmp
+          containers:
+            - name: upload
+              image: {{ required "rcloneImage is required" .Values.rcloneImage | quote }}
+              args:
+                - copy
+                - /snapshots
+                - offsite:{{ required "offsite.bucket is required" .Values.offsite.bucket }}
+              env:
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_OFFSITE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+                  value: {{ required "offsite.endpoint is required" .Values.offsite.endpoint | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_REGION
+                  value: {{ required "offsite.region is required" .Values.offsite.region | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-credentials
+                      key: OFFSITE_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-credentials
+                      key: OFFSITE_SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: snapshots
+                  mountPath: /snapshots
+                  readOnly: true
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            # The snapshot never touches a node's disk: it is the whole store,
+            # barrier encrypted but still the whole store.
+            - name: snapshots
+              emptyDir:
+                medium: Memory
+            - name: tmp
+              emptyDir: {}
+---
+{{- /*
+Every run writes a timestamped object and leaves retention to whoever deletes
+them. Hetzner's lifecycle rules do not cover that shape, so this job does it,
+exactly as for the etcd snapshots. The bucket holds nothing but these snapshots,
+so it prunes the bucket itself rather than a prefix.
+*/}}
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: {{ .Release.Name }}-prune
+  namespace: {{ .Release.Namespace }}
+spec:
+  schedule: {{ required "pruneSchedule is required" .Values.pruneSchedule | quote }}
+  concurrencyPolicy: Forbid
+  successfulJobsHistoryLimit: 1
+  failedJobsHistoryLimit: 3
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      template:
+        spec:
+          restartPolicy: OnFailure
+          automountServiceAccountToken: false
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 65534
+            runAsGroup: 65534
+            fsGroup: 65534
+            seccompProfile:
+              type: RuntimeDefault
+          containers:
+            - name: prune
+              image: {{ required "rcloneImage is required" .Values.rcloneImage | quote }}
+              args:
+                - delete
+                - --min-age
+                - {{ printf "%dd" (required "retainDays is required" .Values.retainDays | int) | quote }}
+                - offsite:{{ .Values.offsite.bucket }}
+              env:
+                - name: RCLONE_CONFIG_OFFSITE_TYPE
+                  value: s3
+                - name: RCLONE_CONFIG_OFFSITE_PROVIDER
+                  value: Other
+                - name: RCLONE_CONFIG_OFFSITE_ENDPOINT
+                  value: {{ .Values.offsite.endpoint | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_REGION
+                  value: {{ .Values.offsite.region | quote }}
+                - name: RCLONE_CONFIG_OFFSITE_ACCESS_KEY_ID
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-credentials
+                      key: OFFSITE_ACCESS_KEY_ID
+                - name: RCLONE_CONFIG_OFFSITE_SECRET_ACCESS_KEY
+                  valueFrom:
+                    secretKeyRef:
+                      name: {{ .Release.Name }}-credentials
+                      key: OFFSITE_SECRET_ACCESS_KEY
+              securityContext:
+                allowPrivilegeEscalation: false
+                readOnlyRootFilesystem: true
+                capabilities:
+                  drop:
+                    - ALL
+              volumeMounts:
+                - name: tmp
+                  mountPath: /tmp
+          volumes:
+            - name: tmp
+              emptyDir: {}

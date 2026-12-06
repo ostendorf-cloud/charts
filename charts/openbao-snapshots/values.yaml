@@ -1,0 +1,56 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Raft snapshots of OpenBao, written straight to the offsite object storage and
+# pruned by age (ADR 41).
+#
+# Offsite rather than into SeaweedFS: a backup belongs outside the house, and
+# SeaweedFS is the cluster's S3 for workloads that need ordinary object storage,
+# not a backup target (ADR 40). Nothing in the path depends on SeaweedFS being
+# up, which matters for the one store everything else needs.
+#
+# Longhorn cannot do this job: the Raft volumes are longhorn-local and therefore
+# never backed up, and a crash consistent block copy of a running Raft member is
+# not a store anyone can restore.
+
+# The OpenBao image, which supplies the bao CLI that takes the snapshot, and
+# rclone, which uploads and prunes. Both pinned by tag and digest.
+baoImage: ""
+rcloneImage: ""
+
+# The API address the snapshot is taken from. The active Service, so the request
+# always reaches the unsealed leader rather than a standby that forwards it.
+baoAddr: ""
+
+# The Kubernetes auth method the job logs in with: auth/<authPath>/login with
+# the role below. Both are created by the openbao module, and until they exist
+# every run fails at the login. The path is named after the cluster, so it is
+# passed in rather than defaulted here.
+authPath: ""
+role: openbao-snapshots
+
+# The offsite object storage and its bucket. endpoint is the full URL including
+# the scheme, region the one the endpoint serves.
+#
+# The credential itself comes from OpenBao through External Secrets (ADR 42):
+# store is the ClusterSecretStore of its kv mount, key the path inside it, and
+# the two properties the fields to read. It is the openbao consumer key of
+# ADR 40, used by these two jobs alone.
+offsite:
+  endpoint: ""
+  region: ""
+  bucket: ""
+  store: ""
+  key: ""
+  accessProperty: access_key
+  secretProperty: secret_key
+  refreshInterval: 1h
+
+# Schedules and how long a snapshot is kept. Pruning is a job of its own,
+# because every run writes a timestamped object and Hetzner's lifecycle rules do
+# not cover that shape, the same as for the etcd snapshots (ADR 40).
+schedule: "0 4 * * *"
+pruneSchedule: "30 4 * * *"
+retainDays: 30
+
+chartChecksum: ""
