@@ -1,0 +1,28 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The shared metrics values, the same contract as charts/ostendorf-netpol/metrics.values.yaml. A
+# chart copies this block into its own values.yaml. No helper reads the serviceMonitor part: a
+# ServiceMonitor is a CRD object, and a library chart renders no CRD. The shape of the object is
+# the reference template test-charts/ostendorf-govue/templates/servicemonitor.yaml, which a chart
+# copies next to these values. The endpoint is fixed: the port named metrics of the own ClusterIP
+# Service <fullname>-metrics, path /metrics. The ServiceMonitor selects that Service by the
+# selector labels of the chart plus app.kubernetes.io/component: metrics.
+#
+# The metrics listener, the METRICS_ADDR of the app, named metrics on the container and on the
+# metrics Service. The probes use it too. The scraper rule of ostendorf-netpol opens it.
+service:
+  metricsPort: 9090
+
+# A ServiceMonitor for the Prometheus Operator. Off by default, because the CRD must exist.
+metrics:
+  serviceMonitor:
+    enabled: false
+
+    # How often Prometheus scrapes, for example 30s. Empty leaves the field out, so the scrape
+    # interval of the Prometheus applies.
+    interval: ""
+
+    # Extra labels on the ServiceMonitor, for example the label its Prometheus selects monitors by.
+    # They come on top of the labels of the chart.
+    labels: {}

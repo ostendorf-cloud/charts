@@ -1,0 +1,20 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: ostendorf-govue
+description: >-
+  Named templates for the chart of a govue app: container ports, the main and the metrics Service,
+  probes, the shared env, the pod security basis and labels.
+type: library
+# version is stamped by release-me on every release, see release-me.yaml.
+version: 0.1.0
+home: https://github.com/ostendorf-cloud/charts
+sources:
+  - https://github.com/ostendorf-cloud/charts
+maintainers:
+  - name: Simon Ostendorf
+    email: github@simon-ostendorf.de
+keywords:
+  - govue
+  - library
