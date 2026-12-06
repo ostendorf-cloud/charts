@@ -92,3 +92,8 @@ components:
     files:
       - path: charts/nfs-volume/Chart.yaml
         updater: helm
+  oauth2-proxy-config:
+    path: charts/oauth2-proxy-config
+    files:
+      - path: charts/oauth2-proxy-config/Chart.yaml
+        updater: helm

@@ -1,0 +1,21 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# oauth2-proxy behind the Gateway's ExternalAuth filter (ADR 52).
+
+# The client and the cookie secret from OpenBao, written by the keycloak module
+# as client_id, client_secret and cookie_secret, into the Secret the chart's
+# config.existingSecret names, with the keys the chart reads.
+credentials:
+  secretName: oauth2-proxy-credentials
+  store: ""
+  key: ""
+  refreshInterval: 1h
+
+# The Service the protected routes point at, and the namespaces of those
+# routes. The Gateway refuses a route's reference into this namespace unless a
+# ReferenceGrant admits it, and answers 500 then.
+service: oauth2-proxy
+routeNamespaces: []
+
+chartChecksum: ""
