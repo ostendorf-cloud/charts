@@ -1,0 +1,9 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The least a route needs: a name, one hostname, a Service and its port.
+name: demo
+hostnames:
+  - name: demo.ostendorf.systems
+service: demo
+port: 8080
