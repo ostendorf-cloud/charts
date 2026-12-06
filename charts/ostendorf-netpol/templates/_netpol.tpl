@@ -44,18 +44,18 @@ One ingress rule, as a YAML mapping. Called with a dict: "from" (a raw peer list
 
 {{/*
 The ingress rule that admits the metrics scraper, as a YAML mapping. Called with a dict: "from" (a
-raw peer list, the value of networkPolicy.scraper.from) and optionally "port", the admin port,
-default 8081. It renders one TCP rule on that port. Turn the output into a rule with "fromYaml".
+raw peer list, the value of networkPolicy.scraper.from) and optionally "port", the metrics port,
+default 9090. It renders one TCP rule on that port. Turn the output into a rule with "fromYaml".
 
 It fails on an empty "from", unlike ingressRule: a chart that wants no scraper rule skips the call,
-and a rule with no peer would admit the admin port from every source. The default peers, the
+and a rule with no peer would admit the metrics port from every source. The default peers, the
 namespace monitoring, live in networkpolicy.values.yaml, not here.
 */}}
 {{- define "ostendorf-netpol.scraperRule" -}}
 {{- if not .from -}}
-{{- fail "networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the admin port from every source." -}}
+{{- fail "networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the metrics port from every source." -}}
 {{- end -}}
-{{- include "ostendorf-netpol.ingressRule" (dict "from" .from "port" (.port | default 8081)) -}}
+{{- include "ostendorf-netpol.ingressRule" (dict "from" .from "port" (.port | default 9090)) -}}
 {{- end -}}
 
 {{/*

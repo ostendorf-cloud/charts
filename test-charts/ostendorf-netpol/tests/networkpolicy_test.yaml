@@ -376,7 +376,7 @@ tests:
       - failedTemplate:
           errorMessage: >-
             networkPolicy.scraper.from must name the scraper: a rule with no peer would admit the
-            admin port from every source.
+            metrics port from every source.
 
   - it: skips the scraper guard while the chart leaves the call out
     set:
