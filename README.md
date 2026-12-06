@@ -1,12 +1,14 @@
 # charts
 
-Shared Helm library charts of the ostendorf.cloud projects.
+Shared Helm charts of the ostendorf.cloud projects.
 
 ## What it does
 
 - Holds library charts: named templates that application charts include instead of copying.
+- Holds installable application charts, for example `http-route`, an HTTPRoute with optional redirects.
 - Lints, renders and unit tests each library chart through a test chart that depends on it.
-- Releases through release-me, one component per library chart, tagged `<chart>/v<version>`.
+- Lints, renders and unit tests each application chart in place, with its `ci/*.yaml` values sets.
+- Releases through release-me, one component per chart, tagged `<chart>/v<version>`.
 - Pushes the released chart to ghcr as an OCI chart when a release is published.
 
 ## Install
@@ -17,7 +19,7 @@ Shared Helm library charts of the ostendorf.cloud projects.
 
 ## Use
 
-- Each library chart documents its helpers and values in its own `README.md` under `charts/<name>/`.
+- Each chart documents its helpers or values in its own `README.md` under `charts/<name>/`.
 - A chart includes a helper with `include` in its templates, as with any named template.
 
 ### ostendorf-netpol
@@ -53,8 +55,8 @@ Shared Helm library charts of the ostendorf.cloud projects.
 
 Layout:
 
-- `charts/<name>/` is one library chart.
-- `test-charts/<name>/` is an application chart that depends on it through a `file://` path.
+- `charts/<name>/` is one library chart, or an installable application chart when its `Chart.yaml` says `type: application`.
+- `test-charts/<name>/` is an application chart that depends on a library chart through a `file://` path.
 - `test-charts/<name>/tests/` holds the helm-unittest suites.
 - `test-charts/<name>/ci/*.yaml` are extra values sets that lint and the schema check also cover.
 - `scripts/test-chart-install.sh` installs every test chart into a kind cluster. CI runs it as `task test:chart-install`.
