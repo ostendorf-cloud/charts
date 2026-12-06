@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: object-storage
+description: >-
+  What SeaweedFS needs next to its upstream chart: the Secret with the static
+  admin identity tofu configures S3 with, and the s3 Service with ClientIP
+  session affinity that consumers and the Gateway route use.
+type: application
+version: 0.1.0

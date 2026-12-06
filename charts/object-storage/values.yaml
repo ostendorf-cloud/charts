@@ -1,0 +1,20 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The Secret the SeaweedFS release mounts into its filers as
+# filer.s3.existingConfigSecret. SeaweedFS reads the key seaweedfs_s3_config.
+configSecret: seaweedfs-s3-config
+
+# The static admin identity. Only tofu uses it, from the object-storage module,
+# to manage buckets, users and keys. Passed as sensitive values, never here.
+admin:
+  name: tofu-admin
+  accessKey: ""
+  secretKey: ""
+
+# The s3 Service. Selects the filer pods of the SeaweedFS release, which run the
+# embedded S3 gateway.
+service:
+  name: s3
+  port: 8333
+  seaweedfsRelease: seaweedfs

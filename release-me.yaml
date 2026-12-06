@@ -97,3 +97,8 @@ components:
     files:
       - path: charts/oauth2-proxy-config/Chart.yaml
         updater: helm
+  object-storage:
+    path: charts/object-storage
+    files:
+      - path: charts/object-storage/Chart.yaml
+        updater: helm
