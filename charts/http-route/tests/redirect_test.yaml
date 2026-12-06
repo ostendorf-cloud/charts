@@ -1,0 +1,144 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The second route for old names. The first case pins the render of version 0.1.0.
+suite: redirect route
+templates:
+  - templates/redirect.yaml
+set:
+  name: demo
+  hostnames:
+    - name: demo.ostendorf.cloud
+      public: true
+  service: demo
+  port: 8080
+  redirects:
+    - name: qr.ostendorf.cloud
+      public: true
+  redirectTarget: demo.ostendorf.cloud
+tests:
+  - it: matches the render of version 0.1.0 with a 302 that keeps path and query and sets no scheme
+    release:
+      namespace: apps
+    asserts:
+      - hasDocuments:
+          count: 1
+      - equal:
+          path: apiVersion
+          value: gateway.networking.k8s.io/v1
+      - equal:
+          path: kind
+          value: HTTPRoute
+      - equal:
+          path: metadata
+          value:
+            name: demo-redirect
+            namespace: apps
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: public
+              namespace: gateway-api
+              sectionName: https-qr-ostendorf-cloud
+      - equal:
+          path: spec.rules
+          value:
+            - filters:
+                - type: RequestRedirect
+                  requestRedirect:
+                    hostname: demo.ostendorf.cloud
+                    statusCode: 302
+      - notExists:
+          path: spec.rules[0].filters[0].requestRedirect.scheme
+      - notExists:
+          path: spec.rules[0].filters[0].requestRedirect.path
+      - notExists:
+          path: spec.hostnames
+
+  - it: renders nothing without redirects
+    set:
+      redirects: []
+      redirectTarget: ""
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: attaches an internal old name to the private Gateway and several names to one route
+    set:
+      redirects:
+        - name: old.ostendorf.systems
+        - name: qr.ostendorf.cloud
+          public: true
+    asserts:
+      - equal:
+          path: spec.parentRefs
+          value:
+            - name: private
+              namespace: gateway-api
+              sectionName: https-old-ostendorf-systems
+            - name: public
+              namespace: gateway-api
+              sectionName: https-qr-ostendorf-cloud
+
+  - it: fails without a redirect target
+    set:
+      redirectTarget: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: redirectTarget is required when redirects are set
+
+  - it: fails when the redirect target is not a hostname of the route
+    set:
+      redirectTarget: other.ostendorf.cloud
+    asserts:
+      - failedTemplate:
+          errorMessage: redirectTarget other.ostendorf.cloud is not one of the route's hostnames
+
+  - it: fails when a redirect has no name
+    set:
+      redirects:
+        - public: true
+    asserts:
+      - failedTemplate:
+          errorMessage: every redirect needs a name
+
+  - it: fails when a redirect name is also a hostname
+    set:
+      redirects:
+        - name: demo.ostendorf.cloud
+    asserts:
+      - failedTemplate:
+          errorMessage: demo.ostendorf.cloud is a hostname of the route and cannot also redirect
+
+  - it: fails without a route name
+    set:
+      name: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: name is required
+
+  - it: fails without the private Gateway name for an internal old name
+    set:
+      redirects:
+        - name: old.ostendorf.systems
+      gateway:
+        privateName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.privateName is required
+
+  - it: fails without the public Gateway name for a public old name
+    set:
+      gateway:
+        publicName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.publicName is required
+
+  - it: fails without the Gateway namespace
+    set:
+      gateway:
+        namespace: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: gateway.namespace is required
