@@ -52,3 +52,8 @@ components:
     files:
       - path: charts/dragonfly-instance/Chart.yaml
         updater: helm
+  external-secrets-store:
+    path: charts/external-secrets-store
+    files:
+      - path: charts/external-secrets-store/Chart.yaml
+        updater: helm
