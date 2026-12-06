@@ -142,3 +142,20 @@ tests:
     asserts:
       - failedTemplate:
           errorMessage: gateway.namespace is required
+
+  - it: answers 302 by default
+    asserts:
+      - equal:
+          path: spec.rules[0].filters[0].requestRedirect.statusCode
+          value: 302
+
+  - it: answers 301 when redirectStatusCode is 301
+    set:
+      redirectStatusCode: 301
+    asserts:
+      - equal:
+          path: spec.rules[0].filters[0].requestRedirect.statusCode
+          value: 301
+      - equal:
+          path: spec.rules[0].filters[0].requestRedirect.hostname
+          value: demo.ostendorf.cloud

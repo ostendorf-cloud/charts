@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "type": "object",
+  "properties": {
+    "redirectStatusCode": {
+      "description": "Status code of the redirect route for the old names. Only 301 and 302 are allowed.",
+      "type": "integer",
+      "enum": [301, 302]
+    }
+  }
+}

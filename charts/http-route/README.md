@@ -39,12 +39,16 @@ The Gateway API CRDs and the gateway chart with the listeners have to exist in t
 | `auth.service`, `auth.namespace`, `auth.port` | `oauth2-proxy`, `keycloak`, `80` | The auth backend. |
 | `redirects` | `[]` | Old names, each with `name` and optional `public`. |
 | `redirectTarget` | `""` | One of the hostnames. Required when `redirects` is set. |
+| `redirectStatusCode` | `302` | Status code of the redirect route. Only the numbers 301 and 302 are accepted. |
 | `gateway.privateName`, `gateway.publicName`, `gateway.namespace` | `private`, `public`, `gateway-api` | The Gateways the route attaches to. |
 
 ## Redirects
 
 - A second route `<name>-redirect` answers every path on each name in `redirects`.
 - The redirect goes to the same path on `redirectTarget`, with the query kept.
+- The status code is `redirectStatusCode`: 302 by default, 301 for a permanent move.
+  `values.schema.json` rejects any other value, and so does a guard in the template.
+- `blockedPaths` keeps its fixed 302.
 - The redirect sets no scheme on purpose. The comment in `templates/redirect.yaml` gives the reason.
 - Each name needs a listener of its own in the gateway chart.
 - A name cannot be a hostname of the route and a redirect at once.

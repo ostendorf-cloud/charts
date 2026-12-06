@@ -62,6 +62,10 @@ auth:
 redirects: []
 redirectTarget: ""
 
+# Status code of those redirects: 302 temporary or 301 permanent. Nothing else
+# is accepted. blockedPaths keeps its own 302.
+redirectStatusCode: 302
+
 gateway:
   privateName: private
   publicName: public

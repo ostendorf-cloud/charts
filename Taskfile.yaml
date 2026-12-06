@@ -161,6 +161,11 @@ tasks:
           [ -f "${chart}Chart.yaml" ] || continue
           grep -q '^type: application' "${chart}Chart.yaml" || continue
           helm unittest "${chart}"
+          # A schema violation is an error of the run, not a failed template. The guard cases of a
+          # template that backs a schema live in tests/guard/ and run with the schema skipped.
+          if [ -d "${chart}tests/guard" ]; then
+            helm unittest --skip-schema-validation --file 'tests/guard/*_test.yaml' "${chart}"
+          fi
         done
         for chart in test-charts/*/; do
           [ -f "${chart}Chart.yaml" ] || continue

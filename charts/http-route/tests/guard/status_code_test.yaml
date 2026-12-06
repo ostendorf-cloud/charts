@@ -1,0 +1,51 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The template guard behind values.schema.json. helm-unittest reports a schema violation as an
+# error of the run, not as a failed template, so these cases run apart from the other suites:
+# the glob tests/*_test.yaml does not reach this directory, and "task test:helm" runs it with
+# --skip-schema-validation. The schema itself is checked by the lint of the ci values sets and
+# by the must-fail render in the pull request.
+suite: redirect status code guard
+templates:
+  - templates/redirect.yaml
+set:
+  name: demo
+  hostnames:
+    - name: demo.ostendorf.cloud
+      public: true
+  service: demo
+  port: 8080
+  redirects:
+    - name: qr.ostendorf.cloud
+      public: true
+  redirectTarget: demo.ostendorf.cloud
+tests:
+  - it: fails for a status code other than 301 and 302
+    set:
+      redirectStatusCode: 307
+    asserts:
+      - failedTemplate:
+          errorMessage: redirectStatusCode must be the number 301 or 302, got 307
+
+  - it: fails for the status code as a string
+    set:
+      redirectStatusCode: "301"
+    asserts:
+      - failedTemplate:
+          errorMessage: redirectStatusCode must be the number 301 or 302, got 301
+
+  - it: fails for a fractional status code
+    set:
+      redirectStatusCode: 301.5
+    asserts:
+      - failedTemplate:
+          errorMessage: redirectStatusCode must be the number 301 or 302, got 301.5
+
+  - it: accepts 301 with the schema skipped
+    set:
+      redirectStatusCode: 301
+    asserts:
+      - equal:
+          path: spec.rules[0].filters[0].requestRedirect.statusCode
+          value: 301
