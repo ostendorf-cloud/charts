@@ -1,0 +1,10 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: librespeed
+description: >-
+  LibreSpeed, a browser based network speed test on Apache and PHP, to measure
+  throughput, ping and jitter inside the home network. No upstream chart exists.
+type: application
+version: 0.1.0

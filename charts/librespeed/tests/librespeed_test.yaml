@@ -1,0 +1,145 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: librespeed
+templates:
+  - deployment.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: librespeed
+  namespace: librespeed
+tests:
+  - it: renders one replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: librespeed
+            app.kubernetes.io/instance: librespeed
+      - equal:
+          path: spec.template.spec.automountServiceAccountToken
+          value: false
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/librespeed:1
+
+  - it: runs standalone with telemetry off on the container port
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: MODE
+              value: standalone
+            - name: TELEMETRY
+              value: "false"
+            - name: USE_NEW_DESIGN
+              value: "true"
+            - name: WEBPORT
+              value: "8080"
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8080
+
+  - it: follows a changed container port
+    template: deployment.yaml
+    set:
+      containerPort: 8081
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 8081
+      - equal:
+          path: spec.template.spec.containers[0].env[3].value
+          value: "8081"
+
+  - it: sets no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes the resources
+    template: deployment.yaml
+    set:
+      resources:
+        requests:
+          memory: 64Mi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.requests.memory
+          value: 64Mi
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: pins one address on a single stack LoadBalancer
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.ipFamilyPolicy
+          value: SingleStack
+      - equal:
+          path: spec.ipFamilies
+          value:
+            - IPv4
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Cluster
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.30
+
+  - it: pins both addresses on a dual stack LoadBalancer
+    template: service.yaml
+    set:
+      loadBalancerIPv6: "2001:db8::30"
+    asserts:
+      - equal:
+          path: spec.ipFamilyPolicy
+          value: RequireDualStack
+      - equal:
+          path: spec.ipFamilies
+          value:
+            - IPv4
+            - IPv6
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.30,2001:db8::30
+
+  - it: serves plain HTTP on port 80
+    template: service.yaml
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 80
+              targetPort: http
+              protocol: TCP
+
+  - it: fails without an IPv4 address
+    template: service.yaml
+    set:
+      loadBalancerIP: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: loadBalancerIP is required, the router DNS record points at it

@@ -1,0 +1,6 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default. The address comes from the documentation range.
+image: registry.example/librespeed:1
+loadBalancerIP: 192.0.2.30
