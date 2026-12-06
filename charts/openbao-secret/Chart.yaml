@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: openbao-secret
+description: >-
+  Kubernetes Secrets from OpenBao through External Secrets, for upstream charts
+  that can only name a Secret or read a config file with a password in it
+  (ADR 42, ADR 61): one ExternalSecret per entry, optionally templated.
+type: application
+version: 0.1.0

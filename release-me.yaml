@@ -102,3 +102,8 @@ components:
     files:
       - path: charts/object-storage/Chart.yaml
         updater: helm
+  openbao-secret:
+    path: charts/openbao-secret
+    files:
+      - path: charts/openbao-secret/Chart.yaml
+        updater: helm
