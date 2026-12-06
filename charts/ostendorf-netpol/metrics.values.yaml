@@ -9,6 +9,10 @@
 # by the selector labels of the chart plus app.kubernetes.io/component: metrics. The metrics port
 # is 9090.
 #
+# The port of the metrics Service, named metrics. The scraper rule opens it.
+service:
+  metricsPort: 9090
+
 # A ServiceMonitor for the Prometheus Operator. Off by default, because the CRD must exist.
 metrics:
   serviceMonitor:

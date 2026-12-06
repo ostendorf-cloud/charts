@@ -4,6 +4,18 @@
   "description": "The shared metrics values. A chart copies the metrics property into its own values.schema.json. The ServiceMonitor itself is a reference template of the test chart, not a helper.",
   "type": "object",
   "properties": {
+    "service": {
+      "type": "object",
+      "description": "The Service values of the metrics contract.",
+      "properties": {
+        "metricsPort": {
+          "type": "integer",
+          "description": "The port of the metrics Service, named metrics. Default 9090.",
+          "minimum": 1,
+          "maximum": 65535
+        }
+      }
+    },
     "metrics": {
       "type": "object",
       "description": "Scraping of the metrics port.",
