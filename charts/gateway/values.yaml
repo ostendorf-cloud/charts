@@ -1,0 +1,31 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Fixed LoadBalancer addresses of the private Gateway, both required. Reachable
+# from home and the VPN only.
+address: ""
+addressV6: ""
+
+# Fixed LoadBalancer addresses of the public Gateway, both required. The router
+# forwards WAN 80 and 443 here and nowhere else (ADR 39).
+publicAddress: ""
+publicAddressV6: ""
+
+# ClusterIssuer the certificates are requested from.
+issuer: letsencrypt
+
+# Applications, keyed by name. Every hostname gets the listener
+# https-<hostname> and the certificate <hostname>, dots replaced by hyphens,
+# and only accepts HTTPRoutes from the application's namespace.
+#
+# public decides which Gateway carries the listener, and is the whole exposure
+# decision. It comes from public-hostnames.yaml in the repository root.
+#
+# routes:
+#   jellyfin:
+#     namespace: media
+#     hostnames:
+#       - name: jellyfin.ostendorf.systems
+#       - name: jellyfin.ostendorf.cloud
+#         public: false
+routes: {}

@@ -57,3 +57,8 @@ components:
     files:
       - path: charts/external-secrets-store/Chart.yaml
         updater: helm
+  gateway:
+    path: charts/gateway
+    files:
+      - path: charts/gateway/Chart.yaml
+        updater: helm

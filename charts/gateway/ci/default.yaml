@@ -1,0 +1,16 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Documentation addresses, one route with a private and a public hostname.
+address: 192.0.2.10
+addressV6: 2001:db8::10
+publicAddress: 192.0.2.11
+publicAddressV6: 2001:db8::11
+routes:
+  demo:
+    namespace: demo
+    hostnames:
+      - name: demo.ostendorf.systems
+        public: true
+      - name: demo.ostendorf.cloud
+        public: false

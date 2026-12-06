@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: gateway
+description: >-
+  The shared Cilium Gateway every HTTP application is published through: a
+  dual stack GatewayClass, the Gateway on fixed addresses with one HTTPS
+  listener and one Let's Encrypt certificate per application, and a redirect
+  from HTTP to HTTPS.
+type: application
+version: 0.1.0
