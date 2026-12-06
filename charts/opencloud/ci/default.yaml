@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Every value without a default.
+image: registry.example/opencloud:1
+storage:
+  claim: opencloud-files
+env:
+  OC_URL: https://cloud.example
+  STORAGE_USERS_POSIX_ROOT: /mnt/opencloud
+secretName: opencloud-secrets

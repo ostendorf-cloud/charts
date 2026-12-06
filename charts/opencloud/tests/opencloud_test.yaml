@@ -1,0 +1,434 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: opencloud
+templates:
+  - csp.yaml
+  - deployment.yaml
+  - metrics.yaml
+  - service.yaml
+  - state.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: opencloud
+  namespace: opencloud
+tests:
+  - it: renders one Recreate replica with the release labels
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: opencloud
+            app.kubernetes.io/instance: opencloud
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/opencloud:1
+      - equal:
+          path: spec.template.spec.containers[0].command
+          value: ["opencloud", "server"]
+
+  - it: runs as the configured user with the group as fsGroup
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            runAsNonRoot: true
+            runAsUser: 1000
+            runAsGroup: 1000
+            fsGroup: 1000
+            fsGroupChangePolicy: OnRootMismatch
+            seccompProfile:
+              type: RuntimeDefault
+      - equal:
+          path: spec.template.spec.containers[0].securityContext
+          value:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop: ["ALL"]
+
+  - it: takes another user and group
+    template: deployment.yaml
+    set:
+      uid: 2000
+      gid: 2001
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext.runAsUser
+          value: 2000
+      - equal:
+          path: spec.template.spec.securityContext.fsGroup
+          value: 2001
+
+  - it: mounts the storage root, the state and a config directory
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: storage
+              persistentVolumeClaim:
+                claimName: opencloud-files
+            - name: state
+              persistentVolumeClaim:
+                claimName: opencloud-state
+            - name: config
+              emptyDir: {}
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: storage
+              mountPath: /mnt/opencloud
+            - name: state
+              mountPath: /var/lib/opencloud
+            - name: config
+              mountPath: /etc/opencloud
+
+  - it: passes the environment and loads the secret
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: OC_URL
+              value: https://cloud.example
+            - name: STORAGE_USERS_POSIX_ROOT
+              value: /mnt/opencloud
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: opencloud-secrets
+
+  - it: carries no policy annotation, mount or port without a policy
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations
+      - lengthEqual:
+          path: spec.template.spec.containers[0].ports
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 3
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: mounts the policy and rolls the pod when one is set
+    template: deployment.yaml
+    set:
+      csp: "directives: {}"
+    asserts:
+      - exists:
+          path: spec.template.metadata.annotations["checksum/csp"]
+      - equal:
+          path: spec.template.spec.volumes[3]
+          value:
+            name: csp
+            configMap:
+              name: opencloud-csp
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts[3]
+          value:
+            name: csp
+            mountPath: /etc/opencloud-csp
+            readOnly: true
+      - equal:
+          path: spec.template.spec.containers[0].env[2]
+          value:
+            name: PROXY_CSP_CONFIG_FILE_LOCATION
+            value: /etc/opencloud-csp/csp.yaml
+
+  - it: probes the health path of the proxy port
+    template: deployment.yaml
+    set:
+      port: 9201
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[0].containerPort
+          value: 9201
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.httpGet.path
+          value: /health
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 60
+
+  - it: opens the debug port with the metrics
+    template: deployment.yaml
+    set:
+      metrics.enabled: true
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports[1]
+          value:
+            name: debug
+            containerPort: 9205
+            protocol: TCP
+
+  - it: passes the resources
+    template: deployment.yaml
+    set:
+      resources:
+        limits:
+          memory: 2Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 2Gi
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without a storage claim
+    template: deployment.yaml
+    set:
+      storage.claim: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.claim is required, the nfs-volume release on the NAS dataset
+
+  - it: fails without an environment
+    template: deployment.yaml
+    set:
+      env: null
+    asserts:
+      - failedTemplate:
+          errorMessage: "env is required: without it OpenCloud generates its own configuration and keeps the files off the NAS"
+
+  - it: fails without a secret name
+    template: deployment.yaml
+    set:
+      secretName: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: secretName is required
+
+  - it: fails without a storage mount path
+    template: deployment.yaml
+    set:
+      storage.mountPath: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: storage.mountPath is required
+
+  - it: fails without a state mount path
+    template: deployment.yaml
+    set:
+      state.mountPath: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: state.mountPath is required
+
+  - it: renders no policy ConfigMap by default
+    template: csp.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders the policy as csp.yaml
+    template: csp.yaml
+    set:
+      csp: |
+        directives:
+          connect-src:
+            - "'self'"
+    asserts:
+      - isKind:
+          of: ConfigMap
+      - equal:
+          path: metadata.name
+          value: opencloud-csp
+      - equal:
+          path: data["csp.yaml"]
+          value: |
+            directives:
+              connect-src:
+                - "'self'"
+
+  - it: serves only the application port by default
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: opencloud
+      - equal:
+          path: spec.type
+          value: ClusterIP
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 9200
+              targetPort: http
+              protocol: TCP
+
+  - it: adds the debug port with the metrics
+    template: service.yaml
+    set:
+      metrics.enabled: true
+    asserts:
+      - equal:
+          path: spec.ports[1]
+          value:
+            name: debug
+            port: 9205
+            targetPort: debug
+            protocol: TCP
+
+  - it: keeps the state volume claim on removal
+    template: state.yaml
+    asserts:
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: opencloud-state
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec.storageClassName
+          value: longhorn
+      - equal:
+          path: spec.resources.requests.storage
+          value: 10Gi
+
+  - it: fails without a state storage class
+    template: state.yaml
+    set:
+      state.storageClass: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: state.storageClass is required
+
+  - it: fails without a state size
+    template: state.yaml
+    set:
+      state.size: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: state.size is required
+
+  - it: renders no policy and no ServiceMonitor by default
+    template: metrics.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: denies ingress except for the named peers
+    template: metrics.yaml
+    set:
+      metrics.enabled: true
+    documentSelector:
+      path: kind
+      value: CiliumNetworkPolicy
+    asserts:
+      - equal:
+          path: metadata.name
+          value: opencloud-metrics
+      - equal:
+          path: spec.enableDefaultDeny
+          value:
+            ingress: true
+            egress: false
+      - equal:
+          path: spec.ingress[0]
+          value:
+            fromEntities:
+              - ingress
+            toPorts:
+              - ports:
+                  - port: "9200"
+                    protocol: TCP
+      - equal:
+          path: spec.ingress[1].fromEntities
+          value:
+            - host
+      - equal:
+          path: spec.ingress[2].fromEndpoints[0].matchLabels
+          value:
+            io.kubernetes.pod.namespace: opencloud
+
+  - it: lets the collector read only the metrics of the debug port
+    template: metrics.yaml
+    set:
+      metrics.enabled: true
+    documentSelector:
+      path: kind
+      value: CiliumNetworkPolicy
+    asserts:
+      - equal:
+          path: spec.ingress[3]
+          value:
+            fromEndpoints:
+              - matchLabels:
+                  io.kubernetes.pod.namespace: monitoring
+                  app.kubernetes.io/component: opentelemetry-collector
+                  app.kubernetes.io/instance: monitoring.metrics
+            toPorts:
+              - ports:
+                  - port: "9205"
+                    protocol: TCP
+                rules:
+                  http:
+                    - method: GET
+                      path: /metrics
+
+  - it: scrapes the debug port
+    template: metrics.yaml
+    set:
+      metrics.enabled: true
+    documentSelector:
+      path: kind
+      value: ServiceMonitor
+    asserts:
+      - equal:
+          path: metadata.name
+          value: opencloud
+      - equal:
+          path: spec.endpoints
+          value:
+            - port: debug
+              path: /metrics
+              interval: 30s
+      - equal:
+          path: spec.namespaceSelector.matchNames
+          value:
+            - opencloud
+
+  - it: fails without collector pod labels
+    template: metrics.yaml
+    set:
+      metrics.enabled: true
+      metrics.collector.podLabels: null
+    asserts:
+      - failedTemplate:
+          errorMessage: metrics.collector.podLabels is required, or every pod of its namespace reaches the debug port
+
+  - it: fails without a collector namespace
+    template: metrics.yaml
+    set:
+      metrics.enabled: true
+      metrics.collector.namespace: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: metrics.collector.namespace is required

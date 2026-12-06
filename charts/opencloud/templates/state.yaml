@@ -1,0 +1,25 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+OpenCloud's own state. Kept on removal: it holds the IDM database, so deleting
+the release must not delete the accounts that own the files on the NAS.
+*/ -}}
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ .Release.Name }}-state
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: opencloud
+    app.kubernetes.io/instance: {{ .Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ required "state.storageClass is required" .Values.state.storageClass }}
+  resources:
+    requests:
+      storage: {{ required "state.size is required" .Values.state.size }}
