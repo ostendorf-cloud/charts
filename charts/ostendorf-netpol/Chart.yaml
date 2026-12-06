@@ -8,7 +8,7 @@ description: >-
   guard against a port that opens too wide, and the policy skeleton.
 type: library
 # version is stamped by release-me on every release, see release-me.yaml.
-version: 0.4.0
+version: 0.5.0
 home: https://github.com/ostendorf-cloud/charts
 sources:
   - https://github.com/ostendorf-cloud/charts
