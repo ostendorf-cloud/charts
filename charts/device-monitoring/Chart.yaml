@@ -5,4 +5,4 @@ apiVersion: v2
 name: device-monitoring
 description: SNMPv3 credentials, Probes and the TrueNAS module for snmp_exporter, and MKTXP for the router (ADR 57)
 type: application
-version: 0.1.0
+version: 0.2.0
