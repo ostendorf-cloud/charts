@@ -54,12 +54,17 @@ Status: draft for review, issues 22, 23 and 24.
   the netpol and metrics contract in its own values.
 - Keep every old chart as its own component without generalizing.
   Rejected: 40 near identical app charts carry 40 copies of each fix.
-- Typed OpenTofu resources for charts that render a few objects. Open, see below.
+- Typed OpenTofu resources for charts that render a few objects. Not pursued, see Decisions.
+
+## Decisions
+
+Owner decision 2026-12-06, issue 23:
+
+- Gotenberg in `web-app` records an exception to the metrics rule.
+- opencloud uses the L4 scraper rule for the debug port. The Cilium L7 rule goes.
+- `http-route` becomes a library helper that `web-app` uses.
+- All 40 charts stay release-me components.
 
 ## Open questions
 
-- Gotenberg in `web-app`: exception to the metrics rule, or no ServiceMonitor? Owner, issue 23.
-- opencloud: L4 scraper access to the debug port, or keep the Cilium L7 rule? Owner, issue 23.
-- `http-route`: one release per app, or a library helper used by `web-app`? Needs an ADR, issue 23.
-- Is 40 release components the intended load, or should rarely changed config charts become typed
-  OpenTofu resources? Owner.
+- A library helper renders no CRD, and `http-route` renders an `HTTPRoute`. How do the two fit? Needs an ADR, issue 23.
