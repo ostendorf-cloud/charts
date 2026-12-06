@@ -1,0 +1,228 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+socat between one TCP client and the coordinator's serial port, see ADR 29.
+
+- No fork: a Zigbee coordinator must never have two clients. socat serves one
+  connection and exits; the loop listens again. range rejects every address
+  but the client's.
+- The device is opened per connection through the node's /dev, mounted at
+  /host/dev. The by-id symlink resolves against the live /dev, so a stick that
+  re-enumerates (the ConBee II does after power up) is found again by the next
+  connection. A device node bind mounted on its own would keep the old one.
+- Privileged: opening a host character device needs it in the device cgroup,
+  and hostPath is not allowed below the privileged pod security level anyway.
+- A StatefulSet rather than a Deployment, for the stable pod name: the watchdog
+  may delete exactly that one name and nothing else. A single replica rolls out
+  by deleting the old pod before creating the new one, so two proxies never
+  hold the address or the serial port at once.
+- No TCP probe: it would take the only connection. Readiness is the marker file
+  the socat loop keeps, so a proxy that cannot listen reports NotReady instead
+  of looking healthy.
+*/ -}}
+{{- $address := regexReplaceAll "/.*$" (required "address is required" .Values.address) "" }}
+{{- $pod := printf "%s-0" .Release.Name }}
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: {{ .Release.Name }}
+  namespace: {{ .Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: zigbee-proxy
+    app.kubernetes.io/instance: {{ .Release.Name }}
+spec:
+  replicas: 1
+  # No Service is needed, nothing resolves the pod by name, but the field is
+  # mandatory.
+  serviceName: {{ .Release.Name }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: zigbee-proxy
+      app.kubernetes.io/instance: {{ .Release.Name }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: zigbee-proxy
+        app.kubernetes.io/instance: {{ .Release.Name }}
+      annotations:
+        k8s.v1.cni.cncf.io/networks: '[{"name": "{{ .Release.Name }}", "interface": "vlan"}]'
+    spec:
+      nodeSelector:
+        kubernetes.io/hostname: {{ required "node is required, the coordinator is plugged into one node" .Values.node | quote }}
+      serviceAccountName: {{ .Release.Name }}
+      # Off for the pod, so the privileged socat container holds no credentials.
+      # The watchdog mounts a token of its own, below.
+      automountServiceAccountToken: false
+      enableServiceLinks: false
+      terminationGracePeriodSeconds: 5
+      containers:
+        - name: socat
+          image: {{ required "image is required" .Values.image | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            privileged: true
+          command:
+            - /bin/sh
+            - -c
+            - |
+              # The marker tells the watchdog and the readiness probe that
+              # listening fails. Absent means healthy, so it starts absent.
+              rm -f "$MARKER"
+              failures=0
+
+              while true; do
+                if [ ! -c "$DEVICE" ]; then
+                  echo "waiting for $DEVICE"
+                  sleep 5
+                  continue
+                fi
+                # Unquoted on purpose, SOCAT_ARGS carries separate options.
+                # shellcheck disable=SC2086
+                if socat $SOCAT_ARGS \
+                  "TCP-LISTEN:$PORT,bind=$ADDRESS,range=$CLIENT/32,reuseaddr,nodelay,keepalive" \
+                  "FILE:$DEVICE,rawer,b$BAUD_RATE"; then
+                  # No pause after a served connection: ZHA probes radio types
+                  # one after another, and a reconnect that lands while nothing
+                  # listens is refused, so the probe of the right type never
+                  # reaches the coordinator.
+                  failures=0
+                  rm -f "$MARKER"
+                  echo "connection closed, listening again"
+                else
+                  # socat could not listen or lost the device. Without a pause
+                  # this spins, starting a process per iteration, which is how
+                  # a missing address on the VLAN interface turns into a busy
+                  # loop instead of a readable error.
+                  failures=$((failures + 1))
+                  echo "socat exited with an error, attempt $failures, retrying in 5s"
+                  # Created once, never touched again: the watchdog acts on the
+                  # marker's age, and refreshing it on every attempt kept it
+                  # young forever, so the pod was never replaced.
+                  if [ "$failures" -ge "$FAILURES_BEFORE_UNHEALTHY" ] && [ ! -f "$MARKER" ]; then
+                    echo "cannot listen on $ADDRESS:$PORT, marking unhealthy"
+                    touch "$MARKER"
+                  fi
+                  sleep 5
+                fi
+              done
+          env:
+            - name: DEVICE
+              value: {{ printf "/host%s" (required "device is required" .Values.device) | quote }}
+            - name: BAUD_RATE
+              value: {{ .Values.baudRate | int | quote }}
+            - name: ADDRESS
+              value: {{ $address | quote }}
+            - name: PORT
+              value: {{ .Values.port | int | quote }}
+            - name: CLIENT
+              value: {{ required "client is required, it is the only address the proxy accepts" .Values.client | quote }}
+            # -x hexdumps both directions into the pod log, which shows whether
+            # the coordinator answers at all. Every byte of the Zigbee traffic
+            # ends up in the log, so it is off unless something is being
+            # debugged.
+            - name: SOCAT_ARGS
+              value: {{ ternary "-d -d -x" "-d -d" .Values.debug | quote }}
+            - name: MARKER
+              value: /run/proxy/unhealthy
+            # A few attempts first: a device that re-enumerates recovers on its
+            # own, and only a lasting failure is worth replacing the pod for.
+            - name: FAILURES_BEFORE_UNHEALTHY
+              value: {{ .Values.failuresBeforeUnhealthy | int | quote }}
+          readinessProbe:
+            exec:
+              command: ["/bin/sh", "-c", "! [ -f /run/proxy/unhealthy ]"]
+            periodSeconds: 10
+          {{- with .Values.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: dev
+              mountPath: /host/dev
+            - name: state
+              mountPath: /run/proxy
+
+        # A pod whose secondary interface lost its address cannot repair itself:
+        # a container restart reuses the sandbox and its network namespace, so
+        # only a new pod gets a fresh CNI ADD. This deletes the pod once socat
+        # has been unable to listen for a while, and the StatefulSet recreates
+        # it. See ADR 29.
+        - name: watchdog
+          image: {{ required "watchdogImage is required" .Values.watchdogImage | quote }}
+          imagePullPolicy: IfNotPresent
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities:
+              drop:
+                - ALL
+          command:
+            - /bin/sh
+            - -c
+            - |
+              set -eu
+              api=https://kubernetes.default.svc
+              ca=/var/run/secrets/kubernetes.io/serviceaccount/ca.crt
+              token=/var/run/secrets/kubernetes.io/serviceaccount/token
+
+              while true; do
+                sleep "$INTERVAL"
+                [ -f "$MARKER" ] || continue
+
+                # Give the marker a moment to clear on its own before taking
+                # the pod away from a coordinator that may just be settling.
+                age=$(( $(date +%s) - $(date -r "$MARKER" +%s) ))
+                [ "$age" -ge "$GRACE" ] || continue
+
+                echo "unhealthy for ${age}s, deleting $POD so CNI runs again"
+                curl -sS --fail-with-body -X DELETE \
+                  --cacert "$ca" \
+                  -H "Authorization: Bearer $(cat $token)" \
+                  "$api/api/v1/namespaces/$NAMESPACE/pods/$POD" >/dev/null
+              done
+          env:
+            - name: MARKER
+              value: /run/proxy/unhealthy
+            - name: INTERVAL
+              value: {{ .Values.watchdog.intervalSeconds | int | quote }}
+            - name: GRACE
+              value: {{ .Values.watchdog.graceSeconds | int | quote }}
+            - name: POD
+              value: {{ $pod | quote }}
+            - name: NAMESPACE
+              value: {{ .Release.Namespace | quote }}
+          {{- with .Values.watchdog.resources }}
+          resources:
+            {{- toYaml . | nindent 12 }}
+          {{- end }}
+          volumeMounts:
+            - name: state
+              mountPath: /run/proxy
+              readOnly: true
+            - name: token
+              mountPath: /var/run/secrets/kubernetes.io/serviceaccount
+              readOnly: true
+      volumes:
+        - name: dev
+          hostPath:
+            path: /dev
+            type: Directory
+
+        # Shared between the two containers only, and gone with the pod.
+        - name: state
+          emptyDir: {}
+
+        # The credential the watchdog deletes the pod with, mounted into that
+        # container alone rather than into every container of the pod.
+        - name: token
+          projected:
+            sources:
+              - serviceAccountToken:
+                  path: token
+                  expirationSeconds: 3600
+              - configMap:
+                  name: kube-root-ca.crt
+                  items:
+                    - key: ca.crt
+                      path: ca.crt

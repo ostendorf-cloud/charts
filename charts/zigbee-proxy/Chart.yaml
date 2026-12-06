@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: zigbee-proxy
+description: >-
+  A serial Zigbee coordinator on a node, bridged to TCP with socat on a static
+  address in a VM VLAN, so a VM reaches it over the node's bridge instead of
+  USB passthrough.
+type: application
+version: 0.1.0
