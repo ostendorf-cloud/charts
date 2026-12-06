@@ -1,0 +1,11 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+apiVersion: v2
+name: unifi-os-server
+description: >-
+  UniFi OS Server, the self-hosted UniFi controller, as a single pod. The image
+  is the official installer's Podman image repackaged for Kubernetes; it runs
+  systemd and every bundled service in one container.
+type: application
+version: 0.1.0

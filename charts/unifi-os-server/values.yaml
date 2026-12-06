@@ -1,0 +1,72 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Image reference, tag and digest: ghcr.io/chrissnell/unifi-os-server:5.1.42@sha256:...
+# Required. Passed in from var.versions, see ADR 17 for why this image.
+image: ""
+
+# Hostname devices inform to, written to the Network app's system_ip. A
+# restored backup's Inform Host override takes precedence over it.
+systemIp: ""
+
+# Fixed LoadBalancer addresses, requested from Cilium LB IPAM. The IPv4 one is
+# required: devices and the router DNS record depend on it never changing.
+# Setting the IPv6 one makes the Service dual stack.
+loadBalancerIP: ""
+loadBalancerIPv6: ""
+
+# systemd needs a writable cgroup tree. A privileged container gets its own
+# cgroup namespace mounted read-write, which is what this chart relies on.
+# hostMount bind mounts the node's /sys/fs/cgroup instead, as upstream
+# documents for Docker. On a control plane node that lets systemd in the pod
+# write to the node's cgroup root, so it is only the fallback if systemd does
+# not boot without it.
+cgroup:
+  hostMount: false
+
+# Service ports. port is what the LoadBalancer exposes, targetPort what UniFi OS
+# listens on inside the container. The web UI is on 443, so
+# https://<hostname> needs no port. Its certificate is UniFi OS's own, issued
+# from Let's Encrypt inside the controller, see ADR 17.
+#
+# L2 discovery (10003/udp) is absent on purpose: it is a broadcast and never
+# reaches a LoadBalancer address. Adoption goes through the inform URL.
+ports:
+  webui: {enabled: true, port: 443, targetPort: 443, protocol: TCP}
+  inform: {enabled: true, port: 8080, targetPort: 8080, protocol: TCP}
+  stun: {enabled: true, port: 3478, targetPort: 3478, protocol: UDP}
+  speedtest: {enabled: true, port: 6789, targetPort: 6789, protocol: TCP}
+  syslog: {enabled: false, port: 5514, targetPort: 5514, protocol: UDP}
+  hotspot-https: {enabled: false, port: 8444, targetPort: 8444, protocol: TCP}
+  hotspot-http: {enabled: false, port: 8880, targetPort: 8880, protocol: TCP}
+
+persistence:
+  # App state, configs, logs, the Network app and its autobackups.
+  data:
+    size: 20Gi
+    storageClass: ""
+  # The bundled MongoDB, separate so it can be sized and snapshotted on its own.
+  mongo:
+    size: 10Gi
+    storageClass: ""
+
+# Unset like the base system: to be measured on this hardware first. The
+# bundled MongoDB and Java app want roughly 2Gi at rest.
+resources: {}
+
+# First boot initialises MongoDB, Postgres and RabbitMQ and can take several
+# minutes. The startup probe allows 15 before the liveness probe takes over.
+probes:
+  startup:
+    periodSeconds: 10
+    failureThreshold: 90
+  liveness:
+    periodSeconds: 30
+    failureThreshold: 5
+  readiness:
+    periodSeconds: 15
+    failureThreshold: 4
+
+# systemd stops the service stack in order on SIGRTMIN+3, the image's stop
+# signal. MongoDB needs time to shut down cleanly.
+terminationGracePeriodSeconds: 180

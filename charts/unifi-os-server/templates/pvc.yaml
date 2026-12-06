@@ -1,0 +1,32 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+Kept on release removal or rename: these hold the controller's whole state,
+including every device's adoption key. Losing them means re-adopting every
+device by hand.
+*/ -}}
+{{- range $name := list "data" "mongo" }}
+{{- $volume := index $.Values.persistence $name }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ $.Release.Name }}-{{ $name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    app.kubernetes.io/name: unifi-os-server
+    app.kubernetes.io/instance: {{ $.Release.Name }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  {{- with $volume.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ $volume.size }}
+{{- end }}

@@ -1,0 +1,290 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+suite: unifi-os-server
+templates:
+  - deployment.yaml
+  - pvc.yaml
+  - service.yaml
+values:
+  - ../ci/default.yaml
+release:
+  name: unifi
+  namespace: unifi
+tests:
+  - it: renders one privileged Recreate replica
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+      - equal:
+          path: spec.template.spec.containers[0].securityContext.privileged
+          value: true
+      - equal:
+          path: spec.template.spec.containers[0].image
+          value: registry.example/unifi-os-server:1
+      - equal:
+          path: spec.template.spec.terminationGracePeriodSeconds
+          value: 180
+
+  - it: sets no system IP and no resources by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.containers[0].env[0]
+      - notExists:
+          path: spec.template.spec.containers[0].resources
+
+  - it: passes the system IP and resources
+    template: deployment.yaml
+    set:
+      systemIp: unifi.example.org
+      resources:
+        limits:
+          memory: 2Gi
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: UOS_SYSTEM_IP
+              value: unifi.example.org
+      - equal:
+          path: spec.template.spec.containers[0].resources.limits.memory
+          value: 2Gi
+
+  - it: opens the four default ports in the container
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].ports
+          value:
+            - name: inform
+              containerPort: 8080
+              protocol: TCP
+            - name: speedtest
+              containerPort: 6789
+              protocol: TCP
+            - name: stun
+              containerPort: 3478
+              protocol: UDP
+            - name: webui
+              containerPort: 443
+              protocol: TCP
+
+  - it: shortens a long port name to 15 characters
+    template: deployment.yaml
+    set:
+      ports.hotspot-https.enabled: true
+    asserts:
+      - contains:
+          path: spec.template.spec.containers[0].ports
+          content:
+            name: hotspot-https
+            containerPort: 8444
+            protocol: TCP
+
+  - it: takes the probe timings from the values
+    template: deployment.yaml
+    set:
+      probes.startup.failureThreshold: 30
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe.failureThreshold
+          value: 30
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe.failureThreshold
+          value: 5
+
+  - it: mounts no host cgroup by default
+    template: deployment.yaml
+    asserts:
+      - notContains:
+          path: spec.template.spec.volumes
+          content:
+            name: cgroup
+            hostPath:
+              path: /sys/fs/cgroup
+              type: Directory
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 7
+
+  - it: mounts the host cgroup when asked
+    template: deployment.yaml
+    set:
+      cgroup.hostMount: true
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: cgroup
+            hostPath:
+              path: /sys/fs/cgroup
+              type: Directory
+      - contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: cgroup
+            mountPath: /sys/fs/cgroup
+
+  - it: uses the two claims of the release
+    template: deployment.yaml
+    asserts:
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: data
+            persistentVolumeClaim:
+              claimName: unifi-data
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: mongo
+            persistentVolumeClaim:
+              claimName: unifi-mongo
+
+  - it: renders two claims that stay on removal
+    template: pvc.yaml
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: unifi-data
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: unifi-mongo
+        documentIndex: 1
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+        documentIndex: 0
+      - equal:
+          path: spec.resources.requests.storage
+          value: 20Gi
+        documentIndex: 0
+      - equal:
+          path: spec.resources.requests.storage
+          value: 10Gi
+        documentIndex: 1
+      - notExists:
+          path: spec.storageClassName
+        documentIndex: 0
+
+  - it: takes the storage class of a volume
+    template: pvc.yaml
+    set:
+      persistence.mongo.storageClass: fast
+    asserts:
+      - equal:
+          path: spec.storageClassName
+          value: fast
+        documentIndex: 1
+      - notExists:
+          path: spec.storageClassName
+        documentIndex: 0
+
+  - it: renders a single stack LoadBalancer by default
+    template: service.yaml
+    asserts:
+      - equal:
+          path: spec.type
+          value: LoadBalancer
+      - equal:
+          path: spec.ipFamilyPolicy
+          value: SingleStack
+      - equal:
+          path: spec.ipFamilies
+          value:
+            - IPv4
+      - equal:
+          path: spec.externalTrafficPolicy
+          value: Local
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.20
+
+  - it: renders a dual stack LoadBalancer with an IPv6 address
+    template: service.yaml
+    set:
+      loadBalancerIPv6: "2001:db8::20"
+    asserts:
+      - equal:
+          path: spec.ipFamilyPolicy
+          value: RequireDualStack
+      - equal:
+          path: spec.ipFamilies
+          value:
+            - IPv4
+            - IPv6
+      - equal:
+          path: metadata.annotations["lbipam.cilium.io/ips"]
+          value: 192.0.2.20,2001:db8::20
+
+  - it: exposes only the enabled ports
+    template: service.yaml
+    asserts:
+      - equal:
+          path: spec.ports
+          value:
+            - name: inform
+              port: 8080
+              targetPort: 8080
+              protocol: TCP
+            - name: speedtest
+              port: 6789
+              targetPort: 6789
+              protocol: TCP
+            - name: stun
+              port: 3478
+              targetPort: 3478
+              protocol: UDP
+            - name: webui
+              port: 443
+              targetPort: 443
+              protocol: TCP
+
+  - it: drops a disabled port and adds an enabled one
+    template: service.yaml
+    set:
+      ports.stun.enabled: false
+      ports.syslog.enabled: true
+    asserts:
+      - contains:
+          path: spec.ports
+          content:
+            name: syslog
+            port: 5514
+            targetPort: 5514
+            protocol: UDP
+      - notContains:
+          path: spec.ports
+          content:
+            name: stun
+            port: 3478
+            targetPort: 3478
+            protocol: UDP
+
+  - it: fails without an image
+    template: deployment.yaml
+    set:
+      image: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: image is required
+
+  - it: fails without an IPv4 address
+    template: service.yaml
+    set:
+      loadBalancerIP: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: loadBalancerIP is required, devices inform to a fixed address
