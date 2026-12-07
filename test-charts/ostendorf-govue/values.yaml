@@ -23,6 +23,10 @@ resources:
   limits:
     memory: 16Mi
 
+# name.values.yaml
+nameOverride: ""
+fullnameOverride: ""
+
 # service.values.yaml and metrics.values.yaml
 service:
   port: 8080

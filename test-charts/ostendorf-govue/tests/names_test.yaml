@@ -1,0 +1,234 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The helpers ostendorf-govue.name, ostendorf-govue.fullname and ostendorf-govue.metricsServiceName
+# with nameOverride and fullnameOverride, through the two Services. The chart name of the test chart
+# is ostendorf-govue, so a nameOverride of burnlink stands in for a chart named burnlink.
+suite: names
+templates:
+  - templates/service.yaml
+  - templates/service-metrics.yaml
+  - templates/deployment.yaml
+  - templates/networkpolicy.yaml
+  - templates/servicemonitor.yaml
+tests:
+  - it: names the Services <release>-<chart> when the release does not contain the chart name
+    release:
+      name: prod
+    asserts:
+      - equal:
+          path: metadata.name
+          value: prod-ostendorf-govue
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: prod-ostendorf-govue-metrics
+        template: templates/service-metrics.yaml
+
+  - it: names the Services after the release alone when it equals the chart name
+    release:
+      name: ostendorf-govue
+    asserts:
+      - equal:
+          path: metadata.name
+          value: ostendorf-govue
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: ostendorf-govue-metrics
+        template: templates/service-metrics.yaml
+
+  - it: names the Services burnlink and burnlink-metrics for the release burnlink and the name burnlink
+    release:
+      name: burnlink
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.name
+          value: burnlink
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: burnlink-metrics
+        template: templates/service-metrics.yaml
+
+  - it: replaces the chart name in the full name with nameOverride
+    release:
+      name: prod
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.name
+          value: prod-burnlink
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: prod-burnlink-metrics
+        template: templates/service-metrics.yaml
+
+  - it: keeps the release name alone when it holds the name inside a longer word
+    release:
+      name: myburnlinkapp
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.name
+          value: myburnlinkapp
+        template: templates/service.yaml
+
+  - it: keeps the release name alone when it holds the name behind a prefix
+    release:
+      name: prod-burnlink
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.name
+          value: prod-burnlink
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: prod-burnlink-metrics
+        template: templates/service-metrics.yaml
+
+  - it: appends the name when the release holds only a part of it
+    release:
+      name: burn
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.name
+          value: burn-burnlink
+        template: templates/service.yaml
+
+  - it: uses fullnameOverride as it is, whatever the release name is
+    release:
+      name: burnlink
+    set:
+      nameOverride: burnlink
+      fullnameOverride: custom-name
+    asserts:
+      - equal:
+          path: metadata.name
+          value: custom-name
+        template: templates/service.yaml
+      - equal:
+          path: metadata.name
+          value: custom-name-metrics
+        template: templates/service-metrics.yaml
+
+  - it: cuts fullnameOverride at 63 characters
+    set:
+      # 70 characters
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: metadata.name
+          # 63 characters
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        template: templates/service.yaml
+
+  - it: trims the trailing dash after the cut of fullnameOverride
+    set:
+      # 62 characters, a dash, then more
+      fullnameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-zz
+    asserts:
+      - equal:
+          path: metadata.name
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        template: templates/service.yaml
+
+  - it: cuts the full name of the metrics Service at 55 characters and keeps the suffix
+    set:
+      # 63 characters
+      fullnameOverride: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+    asserts:
+      - equal:
+          path: metadata.name
+          # 55 characters plus -metrics
+          value: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb-metrics
+        template: templates/service-metrics.yaml
+      - notEqual:
+          path: metadata.name
+          value: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        template: templates/service-metrics.yaml
+
+  - it: cuts the name at 63 characters
+    set:
+      # 70 characters
+      nameOverride: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    asserts:
+      - equal:
+          path: spec.selector["app.kubernetes.io/name"]
+          # 63 characters
+          value: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+        template: templates/service.yaml
+
+  - it: uses nameOverride as the app.kubernetes.io/name of the labels and the selectors
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: metadata.labels["app.kubernetes.io/name"]
+          value: burnlink
+        template: templates/service.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: burnlink
+            app.kubernetes.io/instance: RELEASE-NAME
+        template: templates/service.yaml
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: burnlink
+            app.kubernetes.io/instance: RELEASE-NAME
+        template: templates/service-metrics.yaml
+      - equal:
+          path: metadata.labels["app.kubernetes.io/component"]
+          value: metrics
+        template: templates/service-metrics.yaml
+
+  - it: selects the same pods in the Deployment, the Services and the policy under nameOverride
+    set:
+      nameOverride: burnlink
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: burnlink
+            app.kubernetes.io/instance: RELEASE-NAME
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.template.metadata.labels["app.kubernetes.io/name"]
+          value: burnlink
+        template: templates/deployment.yaml
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: burnlink
+            app.kubernetes.io/instance: RELEASE-NAME
+        template: templates/networkpolicy.yaml
+
+  - it: selects the metrics Service of the renamed chart by the ServiceMonitor
+    set:
+      nameOverride: burnlink
+      metrics:
+        serviceMonitor:
+          enabled: true
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: burnlink
+            app.kubernetes.io/instance: RELEASE-NAME
+            app.kubernetes.io/component: metrics
+        template: templates/servicemonitor.yaml
+      - equal:
+          path: metadata.name
+          value: RELEASE-NAME-burnlink
+        template: templates/servicemonitor.yaml
