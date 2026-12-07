@@ -1,0 +1,16 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "ostendorf-govue name values",
+  "description": "The name overrides. A chart copies the properties into its own values.schema.json.",
+  "type": "object",
+  "properties": {
+    "nameOverride": {
+      "type": "string",
+      "description": "Replaces the chart name in the full name and in the app.kubernetes.io/name label. Empty uses the chart name."
+    },
+    "fullnameOverride": {
+      "type": "string",
+      "description": "The full name as it is, cut at 63 characters. Empty derives it from the release name and the name."
+    }
+  }
+}

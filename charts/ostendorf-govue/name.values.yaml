@@ -1,0 +1,12 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The name overrides, with the semantics of helm create. A chart copies this block into its own
+# values.yaml. The helpers ostendorf-govue.name and ostendorf-govue.fullname read both keys.
+#
+# Replaces the chart name in the full name and in the app.kubernetes.io/name selector label.
+# Empty uses the chart name.
+nameOverride: ""
+# The full name as it is, cut at 63 characters. Empty derives it from the release name and the
+# name: the release name alone when it contains the name, else <release>-<name>.
+fullnameOverride: ""

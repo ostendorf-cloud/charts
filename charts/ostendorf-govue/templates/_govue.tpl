@@ -1,17 +1,27 @@
 {{/*
-The name of the chart, the app.kubernetes.io/name of every object.
-Context: the root context of the consuming chart.
+The name of the app, the app.kubernetes.io/name of every object: nameOverride when set, else the
+chart name. Cut at 63 characters. Context: the root context of the consuming chart.
 */}}
 {{- define "ostendorf-govue.name" -}}
-{{- .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- default .Chart.Name .Values.nameOverride | trunc 63 | trimSuffix "-" -}}
 {{- end -}}
 
 {{/*
 The full name of the release, the name of the main Service and the base of the other names.
-Context: the root context.
+fullnameOverride wins when set. Else it is the release name alone when that contains the name, and
+<release>-<name> otherwise. Cut at 63 characters. Context: the root context.
 */}}
 {{- define "ostendorf-govue.fullname" -}}
-{{- printf "%s-%s" .Release.Name .Chart.Name | trunc 63 | trimSuffix "-" -}}
+{{- if .Values.fullnameOverride -}}
+{{- .Values.fullnameOverride | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- $name := include "ostendorf-govue.name" . -}}
+{{- if contains $name .Release.Name -}}
+{{- .Release.Name | trunc 63 | trimSuffix "-" -}}
+{{- else -}}
+{{- printf "%s-%s" .Release.Name $name | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+{{- end -}}
 {{- end -}}
 
 {{/*
