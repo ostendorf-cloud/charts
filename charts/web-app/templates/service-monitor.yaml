@@ -16,10 +16,10 @@ own, or this one needs a second port first.
 apiVersion: monitoring.coreos.com/v1
 kind: ServiceMonitor
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ include "web-app.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/name: {{ include "web-app.name" . }}
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   namespaceSelector:
@@ -27,7 +27,7 @@ spec:
       - {{ .Release.Namespace }}
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ include "web-app.name" . }}
       app.kubernetes.io/instance: {{ .Release.Name }}
   endpoints:
     - port: http

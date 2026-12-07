@@ -1,0 +1,28 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The claims the release owns (values.yaml, volumeClaims), named <fullname>-<name>.
+Kept on release removal, because nothing rebuilds what an app writes there. The
+name must never change: a new name is a new, empty volume.
+*/ -}}
+{{- range .Values.volumeClaims }}
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "web-app.fullname" $ }}-{{ required "every volumeClaim needs a name" .name }}
+  namespace: {{ $.Release.Namespace }}
+  labels:
+    {{- include "web-app.selectorLabels" $ | nindent 4 }}
+  annotations:
+    helm.sh/resource-policy: keep
+spec:
+  accessModes:
+    - ReadWriteOnce
+  storageClassName: {{ required "every volumeClaim needs a storageClass" .storageClass | quote }}
+  resources:
+    requests:
+      storage: {{ required "every volumeClaim needs a size" .size | quote }}
+{{- end }}

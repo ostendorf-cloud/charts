@@ -1,0 +1,309 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "web-app values",
+  "description": "The schema checks the shape of the values. A missing required value fails in the templates instead, which name it.",
+  "type": "object",
+  "properties": {
+    "global": { "type": "object" },
+    "ostendorf-netpol": {
+      "type": "object",
+      "description": "Added by Helm for the library dependency. The library reads no values."
+    },
+    "ostendorf-http-route": {
+      "type": "object",
+      "description": "Added by Helm for the library dependency. The library reads no values."
+    },
+    "image": { "type": "string" },
+    "nameOverride": {
+      "type": "string",
+      "description": "The app.kubernetes.io/name label, the pod selector and the container name. Empty takes the release name."
+    },
+    "fullnameOverride": {
+      "type": "string",
+      "description": "The name of every object. Empty takes the release name."
+    },
+    "containerPort": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "servicePort": { "type": "integer", "minimum": 1, "maximum": 65535 },
+    "replicas": { "type": "integer", "minimum": 0 },
+    "strategy": { "type": "string" },
+    "spreadOverNodes": { "type": "boolean" },
+    "probePath": { "type": "string" },
+    "readinessProbePath": { "type": "string" },
+    "startupProbe": {
+      "type": "object",
+      "properties": {
+        "failureThreshold": { "type": "integer", "minimum": 0 },
+        "periodSeconds": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "livenessProbe": {
+      "type": "object",
+      "properties": {
+        "failureThreshold": { "type": "integer", "minimum": 1 }
+      },
+      "additionalProperties": false
+    },
+    "args": { "type": "array", "items": { "type": ["string", "number", "boolean"] } },
+    "metrics": {
+      "type": "object",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "path": { "type": "string" },
+        "interval": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "env": {
+      "description": "Plain variables, a list of name and value or a map of name to value.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "value": { "type": ["string", "number", "boolean"] }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": { "type": ["string", "number", "boolean"] }
+        }
+      ]
+    },
+    "envChecksum": { "type": "boolean" },
+    "secretEnv": {
+      "type": "object",
+      "properties": {
+        "store": { "type": "string" },
+        "refreshInterval": { "type": "string" },
+        "variables": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "key": { "type": "string" },
+              "property": { "type": "string" },
+              "store": { "type": "string" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "templates": { "type": "object", "additionalProperties": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "existingSecret": {
+      "type": "object",
+      "description": "A Secret of another release loaded with envFrom. checksum is required with name.",
+      "properties": {
+        "name": { "type": "string" },
+        "checksum": { "type": ["string", "number"] }
+      },
+      "additionalProperties": false
+    },
+    "imagePullSecret": {
+      "type": "object",
+      "properties": {
+        "store": { "type": "string" },
+        "key": { "type": "string" },
+        "refreshInterval": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "imagePullSecrets": {
+      "type": "array",
+      "description": "Further pull Secrets that already exist.",
+      "items": {
+        "type": "object",
+        "required": ["name"],
+        "properties": { "name": { "type": "string", "minLength": 1 } },
+        "additionalProperties": false
+      }
+    },
+    "podAnnotations": { "type": "object", "additionalProperties": { "type": "string" } },
+    "podLabels": { "type": "object", "additionalProperties": { "type": "string" } },
+    "volumes": { "type": "array", "items": { "type": "object" } },
+    "volumeMounts": { "type": "array", "items": { "type": "object" } },
+    "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
+    "tolerations": { "type": "array", "items": { "type": "object" } },
+    "affinity": { "type": "object" },
+    "serviceAccount": {
+      "type": "object",
+      "properties": {
+        "create": { "type": "boolean" },
+        "name": { "type": "string" }
+      },
+      "additionalProperties": false
+    },
+    "emptyDirs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "mountPath": { "type": "string" },
+          "sizeLimit": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "secretVolumes": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "secretName": { "type": "string" },
+          "mountPath": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "volumeClaims": {
+      "type": "array",
+      "description": "Claims the release owns, each named <fullname>-<name> and kept on release removal.",
+      "items": {
+        "type": "object",
+        "properties": {
+          "name": { "type": "string" },
+          "mountPath": { "type": "string" },
+          "storageClass": { "type": "string" },
+          "size": { "type": "string" }
+        },
+        "additionalProperties": false
+      }
+    },
+    "realIp": {
+      "type": "object",
+      "properties": {
+        "trustedCidrs": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "podSecurityContext": { "type": "object" },
+    "containerSecurityContext": { "type": "object" },
+    "resources": { "type": "object" },
+    "route": {
+      "type": "object",
+      "description": "The HTTPRoute of the library ostendorf-http-route. Off by default. The keys below enabled are the route values of the library.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "name": { "type": "string" },
+        "hostnames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "public": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "service": { "type": "string" },
+        "port": { "type": ["integer", "null"] },
+        "pathPorts": { "type": "object", "additionalProperties": { "type": "integer" } },
+        "pathPrefixes": { "type": "array", "items": { "type": "string" } },
+        "blockedPaths": { "type": "array", "items": { "type": "string" } },
+        "auth": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "service": { "type": "string" },
+            "namespace": { "type": "string" },
+            "port": { "type": "integer" }
+          },
+          "additionalProperties": false
+        },
+        "redirects": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "name": { "type": "string" },
+              "public": { "type": "boolean" }
+            },
+            "additionalProperties": false
+          }
+        },
+        "redirectTarget": { "type": "string" },
+        "redirectStatusCode": {
+          "description": "Status code of the redirect route for the old names. Only 301 and 302 are allowed.",
+          "type": "integer",
+          "enum": [301, 302]
+        },
+        "gateway": {
+          "type": "object",
+          "properties": {
+            "privateName": { "type": "string" },
+            "publicName": { "type": "string" },
+            "namespace": { "type": "string" }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "networkPolicy": {
+      "type": "object",
+      "description": "A NetworkPolicy that admits the container port and denies all egress except DNS and extraEgress. On by default.",
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "dns": {
+          "type": "object",
+          "description": "Where DNS runs, port 53 over UDP and TCP. An empty list fails the render, see the README.",
+          "properties": { "to": { "$ref": "#/definitions/peers" } },
+          "additionalProperties": false
+        },
+        "scraper": {
+          "type": "object",
+          "description": "Who may scrape the metrics port. An empty list fails the render, see the README.",
+          "properties": { "from": { "$ref": "#/definitions/peers" } },
+          "additionalProperties": false
+        },
+        "extraIngress": {
+          "type": "array",
+          "description": "Further ingress rules in NetworkPolicy ingress rule syntax, appended as they are.",
+          "items": { "type": "object" }
+        },
+        "extraEgress": {
+          "type": "array",
+          "description": "Further egress rules in NetworkPolicy egress rule syntax, appended as they are.",
+          "items": { "type": "object" }
+        }
+      },
+      "additionalProperties": false
+    }
+  },
+  "additionalProperties": false,
+  "definitions": {
+    "peers": {
+      "type": "array",
+      "description": "NetworkPolicy peers. An empty peer would match every destination, so each needs a selector or an ipBlock.",
+      "items": {
+        "type": "object",
+        "minProperties": 1,
+        "properties": {
+          "podSelector": { "type": "object" },
+          "namespaceSelector": { "type": "object" },
+          "ipBlock": {
+            "type": "object",
+            "required": ["cidr"],
+            "properties": {
+              "cidr": { "type": "string", "minLength": 1 },
+              "except": { "type": "array", "items": { "type": "string" } }
+            },
+            "additionalProperties": false
+          }
+        },
+        "additionalProperties": false
+      }
+    }
+  }
+}

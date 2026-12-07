@@ -11,10 +11,10 @@ sends a header of its own cannot choose what is logged.
 apiVersion: v1
 kind: ConfigMap
 metadata:
-  name: {{ .Release.Name }}-real-ip
+  name: {{ include "web-app.fullname" . }}-real-ip
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/name: {{ include "web-app.name" . }}
     app.kubernetes.io/instance: {{ .Release.Name }}
 data:
   real-ip.conf: |

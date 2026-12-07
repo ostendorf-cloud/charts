@@ -10,15 +10,15 @@ single replica gets none: it would block every drain.
 apiVersion: policy/v1
 kind: PodDisruptionBudget
 metadata:
-  name: {{ .Release.Name }}
+  name: {{ include "web-app.fullname" . }}
   namespace: {{ .Release.Namespace }}
   labels:
-    app.kubernetes.io/name: {{ .Release.Name }}
+    app.kubernetes.io/name: {{ include "web-app.name" . }}
     app.kubernetes.io/instance: {{ .Release.Name }}
 spec:
   maxUnavailable: 1
   selector:
     matchLabels:
-      app.kubernetes.io/name: {{ .Release.Name }}
+      app.kubernetes.io/name: {{ include "web-app.name" . }}
       app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
