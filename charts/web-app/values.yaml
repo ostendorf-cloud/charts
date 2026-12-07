@@ -5,6 +5,19 @@
 # Required. Passed in from var.versions.
 image: ""
 
+# The application's name: the app.kubernetes.io/name label on every object,
+# the pod selector and the container name. Empty takes the release name, not
+# the chart name as in a chart from helm create, because every release since
+# 0.1.0 carries that label and a Deployment's selector cannot change in place.
+# An app that moved here from a chart of its own sets the fixed name that chart
+# used, for example mealie.
+nameOverride: ""
+
+# The name of every object. Empty takes the release name. Unlike a chart from
+# helm create, nameOverride never joins it, so object names stay as they are.
+# Claims, the env and pull Secrets and the real-ip ConfigMap append a suffix.
+fullnameOverride: ""
+
 # Port the application listens on inside the container. Required. The Service
 # answers on servicePort and forwards here.
 containerPort: 0
@@ -18,6 +31,10 @@ replicas: 1
 # RollingUpdate, or Recreate for an app that must never run twice, for example
 # one that migrates its database and starts its workers in every pod (ADR 61).
 strategy: RollingUpdate
+
+# A soft topologySpreadConstraint over the nodes. Off for a single replica
+# that never needs one, such as an app on a ReadWriteOnce claim.
+spreadOverNodes: true
 
 # Path the liveness probe, and the readiness probe unless readinessProbePath is
 # set, requests, answered with a 2xx without anything behind the application
@@ -36,6 +53,11 @@ startupProbe:
   failureThreshold: 0
   periodSeconds: 10
 
+# Failed liveness checks, 30 seconds apart, before the kubelet restarts the
+# container.
+livenessProbe:
+  failureThreshold: 3
+
 # Arguments for the image's own entrypoint, for a service whose behaviour is
 # flags rather than environment variables: Gotenberg's converter, which is
 # started with its JavaScript and its file access turned off (ADR 78). Empty
@@ -51,13 +73,22 @@ metrics:
   path: /metrics
   interval: 30s
 
-# Plain environment variables, as a list of {name, value}. Nothing secret:
-# secrets come from OpenBao through the injector (podAnnotations).
-env: []
+# Plain environment variables, as a list of {name, value} or as a map of name
+# to value, rendered in key order. Nothing secret: secrets come from OpenBao
+# through the injector (podAnnotations), secretEnv or existingSecret. The
+# default is null rather than an empty list, so Helm takes either form without
+# a warning about a type that changed.
+env: null
+
+# The annotation checksum/env on the pod, over env as given. env sits in the pod
+# template, so a change rolls the pod either way. An app that moved here from a
+# chart of its own that carried the annotation keeps it on, so its pod template
+# does not change in the move.
+envChecksum: false
 
 # Environment variables from OpenBao, for an image that only reads its secrets
 # from the environment (ADR 42): an ExternalSecret renders the Secret
-# <release>-env, the container loads it with envFrom. store is a
+# <fullname>-env, the container loads it with envFrom. store is a
 # ClusterSecretStore; each variable names the env var, the path in the store's
 # mount and the property, and a store of its own when it lives in another
 # mount. Empty variables render nothing.
@@ -85,7 +116,15 @@ secretEnv:
   variables: []
   templates: {}
 
-# The image pull Secret <release>-pull, for an image from Harbor's private
+# A Secret another release builds, for example openbao-secret, loaded whole
+# with envFrom. checksum is the checksum of its composition, set as the pod
+# annotation checksum/secret, so a changed value rolls the pod. checksum is
+# required with name. Empty name loads none.
+existingSecret:
+  name: ""
+  checksum: ""
+
+# The image pull Secret <fullname>-pull, for an image from Harbor's private
 # images project (ADR 55): an ExternalSecret copies the dockerconfigjson of the
 # application's pull robot from the store, at key. Empty store renders none and
 # the pod pulls anonymously.
@@ -94,8 +133,16 @@ imagePullSecret:
   key: ""
   refreshInterval: 1h
 
+# Further pull Secrets that already exist, as [{name: ...}], listed after the
+# one above.
+imagePullSecrets: []
+
 # Annotations on the pod, for example the OpenBao agent injector's.
 podAnnotations: {}
+
+# Further labels on the pod. They never replace the name and instance labels,
+# which the selector needs.
+podLabels: {}
 
 # create makes a ServiceAccount named name and mounts its token, which the agent
 # injector logs in with. Without it the pod runs as the namespace's default
@@ -116,6 +163,24 @@ emptyDirs: []
 # when the Secret changes.
 secretVolumes: []
 
+# Further volumes of the pod and mounts of the container, in Kubernetes syntax,
+# appended after the ones the values above render.
+volumes: []
+volumeMounts: []
+
+# Claims the release owns, each mounted into the container. Each entry is
+# {name, mountPath, storageClass, size} and renders the claim <fullname>-<name>,
+# ReadWriteOnce, and the volume <name>. Every one carries
+# helm.sh/resource-policy: keep, so removing the release leaves the data behind.
+# A ReadWriteOnce claim wants replicas 1 and strategy Recreate.
+#
+# volumeClaims:
+#   - name: data
+#     mountPath: /app/data
+#     storageClass: longhorn
+#     size: 5Gi
+volumeClaims: []
+
 # nginx's realip module, for images that run nginx behind the Gateway. Envoy
 # connects from an address in the pod subnets and puts the client into
 # X-Forwarded-For; with these ranges trusted, $remote_addr in the log and
@@ -135,3 +200,85 @@ containerSecurityContext:
   allowPrivilegeEscalation: false
 
 resources: {}
+
+# Scheduling of the pod, in Kubernetes syntax. Empty renders none.
+# spreadOverNodes stays next to an affinity set here.
+nodeSelector: {}
+tolerations: []
+affinity: {}
+
+# The HTTPRoute of the application on the shared Gateway, from the library
+# ostendorf-http-route. Off renders none, and the route stays wherever it is
+# today, for example a release of the chart http-route. The keys below enabled
+# are the route values of the library, see its README. name, service and port
+# default to the fullname and servicePort.
+route:
+  enabled: false
+  name: ""
+  # hostnames:
+  #   - name: recipes.ostendorf.systems
+  #   - name: recipes.ostendorf.cloud
+  #     public: true
+  hostnames: []
+  service: ""
+  port: null
+  pathPorts: {}
+  pathPrefixes: []
+  blockedPaths: []
+  auth:
+    enabled: false
+    service: oauth2-proxy
+    namespace: keycloak
+    port: 80
+  redirects: []
+  redirectTarget: ""
+  redirectStatusCode: 302
+  gateway:
+    privateName: private
+    publicName: public
+    namespace: gateway-api
+
+# The shared networkPolicy values of the library ostendorf-netpol, see its
+# README. A NetworkPolicy named after the fullname selects the pods, on by
+# default. Ingress admits containerPort from any source and nothing else.
+# Egress admits DNS and the rules in extraEgress, nothing else: an app lists
+# its database, its identity provider and anything it fetches there. Off
+# renders no policy.
+networkPolicy:
+  enabled: true
+
+  # Where DNS lookups go, port 53 over UDP and TCP. The default is CoreDNS as most distributions
+  # label it, the pods labelled k8s-app=kube-dns in kube-system. Must not be empty.
+  dns:
+    to:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: kube-system
+        podSelector:
+          matchLabels:
+            k8s-app: kube-dns
+
+  # Who may scrape the metrics port, read by a chart that calls the scraperRule helper. This chart
+  # does not call it yet. Must not be empty.
+  scraper:
+    from:
+      - namespaceSelector:
+          matchLabels:
+            kubernetes.io/metadata.name: monitoring
+
+  # Further rules in NetworkPolicy rule syntax, appended as they are. Any extraIngress makes
+  # Ingress a policy type, which this chart's own http rule does already. For example the
+  # CloudNativePG cluster of the release and HTTPS to anywhere:
+  #   extraEgress:
+  #     - to:
+  #         - podSelector:
+  #             matchLabels:
+  #               cnpg.io/cluster: mealie-db
+  #       ports:
+  #         - protocol: TCP
+  #           port: 5432
+  #     - ports:
+  #         - protocol: TCP
+  #           port: 443
+  extraIngress: []
+  extraEgress: []

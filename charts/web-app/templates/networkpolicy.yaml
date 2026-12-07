@@ -1,0 +1,22 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The NetworkPolicy of the ostendorf-netpol contract, named <fullname>.
+Ingress admits the container port from any source, as the Service and the
+Gateway route need it, and closes every other port. Egress is DNS plus
+networkPolicy.extraEgress: the targets differ for every app, so this chart has
+no target of its own and the release lists them there.
+*/ -}}
+{{- $np := .Values.networkPolicy }}
+{{- if or (not (hasKey $np "enabled")) $np.enabled }}
+{{- $ingress := list (include "ostendorf-netpol.ingressRule" (dict "from" (list) "port" (.Values.containerPort | int)) | fromYaml) }}
+{{ include "ostendorf-netpol.policy" (dict
+  "context" .
+  "name" (include "web-app.fullname" .)
+  "labels" (include "web-app.selectorLabels" . | fromYaml)
+  "selectorLabels" (include "web-app.selectorLabels" . | fromYaml)
+  "egress" (list)
+  "ingress" $ingress) }}
+{{- end }}

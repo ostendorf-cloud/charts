@@ -1,0 +1,418 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Mealie as the chart mealie rendered it. A Deployment selector cannot change in place and a new
+# claim name is a new, empty volume, so the names, labels, selector and claim are pinned here.
+suite: mealie
+templates:
+  - deployment.yaml
+  - service.yaml
+  - volume-claims.yaml
+  - networkpolicy.yaml
+  - httproute.yaml
+values:
+  - ../ci/mealie.yaml
+release:
+  name: mealie
+  namespace: apps
+tests:
+  - it: renders the Deployment with the fixed name label as selector
+    template: deployment.yaml
+    asserts:
+      - isKind:
+          of: Deployment
+      - equal:
+          path: metadata.name
+          value: mealie
+      - equal:
+          path: metadata.namespace
+          value: apps
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: mealie
+      - equal:
+          path: spec.replicas
+          value: 1
+      - equal:
+          path: spec.strategy.type
+          value: Recreate
+
+  - it: keeps the fixed name label under another release name
+    release:
+      name: recipes
+    asserts:
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: recipes
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: recipes-data
+        template: volume-claims.yaml
+      - equal:
+          path: spec.template.spec.volumes[0].persistentVolumeClaim.claimName
+          value: recipes-data
+        template: deployment.yaml
+
+  - it: renders the Service on port 9000 selecting the pods
+    template: service.yaml
+    asserts:
+      - isKind:
+          of: Service
+      - equal:
+          path: metadata.name
+          value: mealie
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.selector
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.ports
+          value:
+            - name: http
+              port: 9000
+              targetPort: http
+              protocol: TCP
+
+  - it: renders the data claim the release keeps
+    template: volume-claims.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: PersistentVolumeClaim
+      - equal:
+          path: metadata.name
+          value: mealie-data
+      - equal:
+          path: metadata.namespace
+          value: apps
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: metadata.annotations
+          value:
+            helm.sh/resource-policy: keep
+      - equal:
+          path: spec
+          value:
+            accessModes:
+              - ReadWriteOnce
+            storageClassName: longhorn
+            resources:
+              requests:
+                storage: 5Gi
+
+  - it: renders no claim without volumeClaims
+    template: volume-claims.yaml
+    set:
+      volumeClaims: []
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: mounts the data claim
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: data
+              persistentVolumeClaim:
+                claimName: mealie-data
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: data
+              mountPath: /app/data
+
+  - it: loads the existing Secret and rolls the pod on a change of it or of env
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.metadata.annotations
+          value:
+            checksum/env: 37d2868d7b2530fcd4e98c7b95166fa08510aa2cdbbfa9608d3fd8eade23ea0b
+            checksum/secret: abc123
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: mealie-secrets
+
+  - it: renders env from a map in key order
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].env
+          value:
+            - name: ALLOW_SIGNUP
+              value: "false"
+            - name: BASE_URL
+              value: https://recipes.example.org
+            - name: DB_ENGINE
+              value: postgres
+            - name: POSTGRES_PORT
+              value: "5432"
+            - name: POSTGRES_SERVER
+              value: mealie-db-rw
+            - name: TZ
+              value: Europe/Berlin
+
+  - it: leaves the env checksum out without envChecksum
+    template: deployment.yaml
+    set:
+      envChecksum: false
+    asserts:
+      - notExists:
+          path: spec.template.metadata.annotations["checksum/env"]
+      - exists:
+          path: spec.template.metadata.annotations["checksum/secret"]
+
+  - it: loads the existing Secret before the ExternalSecret of secretEnv
+    template: deployment.yaml
+    set:
+      secretEnv:
+        store: openbao
+        variables:
+          - name: TOKEN
+            key: app/api
+            property: token
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].envFrom
+          value:
+            - secretRef:
+                name: mealie-secrets
+            - secretRef:
+                name: mealie-env
+
+  - it: hands the volume to group 911 and spreads nothing
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.securityContext
+          value:
+            fsGroup: 911
+            seccompProfile:
+              type: RuntimeDefault
+      - notExists:
+          path: spec.template.spec.topologySpreadConstraints
+
+  - it: probes /api/app/about with the thresholds of the chart mealie
+    template: deployment.yaml
+    asserts:
+      - equal:
+          path: spec.template.spec.containers[0].startupProbe
+          value:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 10
+            failureThreshold: 60
+      - equal:
+          path: spec.template.spec.containers[0].readinessProbe
+          value:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 10
+      - equal:
+          path: spec.template.spec.containers[0].livenessProbe
+          value:
+            httpGet:
+              path: /api/app/about
+              port: http
+            periodSeconds: 30
+            failureThreshold: 5
+
+  - it: renders the NetworkPolicy with the http port in and DNS plus the extra rules out
+    template: networkpolicy.yaml
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: NetworkPolicy
+      - equal:
+          path: metadata.name
+          value: mealie
+      - equal:
+          path: spec.podSelector.matchLabels
+          value:
+            app.kubernetes.io/name: mealie
+            app.kubernetes.io/instance: mealie
+      - equal:
+          path: spec.policyTypes
+          value:
+            - Egress
+            - Ingress
+      - equal:
+          path: spec.ingress
+          value:
+            - ports:
+                - protocol: TCP
+                  port: 9000
+      - equal:
+          path: spec.egress[0].ports
+          value:
+            - protocol: UDP
+              port: 53
+            - protocol: TCP
+              port: 53
+      - equal:
+          path: spec.egress[1].to[0].podSelector.matchLabels
+          value:
+            cnpg.io/cluster: mealie-db
+      - equal:
+          path: spec.egress[2]
+          value:
+            ports:
+              - protocol: TCP
+                port: 443
+
+  - it: renders no NetworkPolicy when it is off
+    template: networkpolicy.yaml
+    set:
+      networkPolicy.enabled: false
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: renders no route by default
+    template: httproute.yaml
+    asserts:
+      - hasDocuments:
+          count: 0
+
+  - it: routes to the Service of the release when the route is on
+    template: httproute.yaml
+    set:
+      route:
+        enabled: true
+        hostnames:
+          - name: recipes.ostendorf.systems
+    asserts:
+      - hasDocuments:
+          count: 1
+      - isKind:
+          of: HTTPRoute
+      - equal:
+          path: metadata.name
+          value: mealie
+      - equal:
+          path: metadata.namespace
+          value: apps
+      - equal:
+          path: spec.parentRefs[0].sectionName
+          value: https-recipes-ostendorf-systems
+      - equal:
+          path: spec.rules[0].backendRefs
+          value:
+            - name: mealie
+              port: 9000
+
+  - it: adds the redirect route for old names
+    template: httproute.yaml
+    set:
+      route:
+        enabled: true
+        hostnames:
+          - name: recipes.ostendorf.cloud
+            public: true
+        redirects:
+          - name: mealie.ostendorf.cloud
+            public: true
+        redirectTarget: recipes.ostendorf.cloud
+    asserts:
+      - hasDocuments:
+          count: 2
+      - equal:
+          path: metadata.name
+          value: mealie-redirect
+        documentIndex: 1
+
+  - it: fails for an existing Secret without a checksum
+    template: deployment.yaml
+    set:
+      existingSecret.checksum: ""
+    asserts:
+      - failedTemplate:
+          errorMessage: existingSecret.checksum is required with existingSecret.name
+
+  - it: fails for a claim without a name
+    template: volume-claims.yaml
+    set:
+      volumeClaims:
+        - mountPath: /app/data
+          storageClass: longhorn
+          size: 5Gi
+    asserts:
+      - failedTemplate:
+          errorMessage: every volumeClaim needs a name
+
+  - it: fails for a claim without a mount path
+    template: deployment.yaml
+    set:
+      volumeClaims:
+        - name: data
+          storageClass: longhorn
+          size: 5Gi
+    asserts:
+      - failedTemplate:
+          errorMessage: every volumeClaim needs a mountPath
+
+  - it: fails for a claim without a storage class
+    template: volume-claims.yaml
+    set:
+      volumeClaims:
+        - name: data
+          mountPath: /app/data
+          size: 5Gi
+    asserts:
+      - failedTemplate:
+          errorMessage: every volumeClaim needs a storageClass
+
+  - it: fails for a claim without a size
+    template: volume-claims.yaml
+    set:
+      volumeClaims:
+        - name: data
+          mountPath: /app/data
+          storageClass: longhorn
+    asserts:
+      - failedTemplate:
+          errorMessage: every volumeClaim needs a size
+
+  - it: fails for a route without hostnames
+    template: httproute.yaml
+    set:
+      route.enabled: true
+    asserts:
+      - failedTemplate:
+          errorMessage: "hostnames is required: a route without one attaches to no listener"
