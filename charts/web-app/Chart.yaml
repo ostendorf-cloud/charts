@@ -10,7 +10,7 @@ description: >-
   apps that have no chart of their own (milestone 08, ADR 54) and the self
   hosted apps that moved into it.
 type: application
-version: 0.1.0
+version: 0.2.0
 dependencies:
   - name: ostendorf-netpol
     # Any version, prereleases included, so a release of the library never breaks this path.
