@@ -40,9 +40,20 @@ The package is published on release. Until infrastructure issue 8 lands, depend 
   It carries the labels of the chart plus `app.kubernetes.io/component: metrics`.
   Its pod selector is the selector labels only.
 - The type of both Services is written in the helper. No value changes it.
-- The selector labels are `app.kubernetes.io/name` (the chart name) and `app.kubernetes.io/instance` (the release name).
-- A name longer than the Kubernetes limit is cut to 63 characters.
+- The selector labels are `app.kubernetes.io/name` (the name, see below) and `app.kubernetes.io/instance` (the release name).
+- A name longer than the Kubernetes limit is cut to 63 characters, and a trailing dash is trimmed.
   The metrics name cuts the full name to 55 characters first, so it keeps the suffix and never equals the main name.
+
+### Names
+
+The names follow `helm create`.
+
+- The name is `nameOverride` when set, else the chart name. It is the `app.kubernetes.io/name` label.
+- The full name is `fullnameOverride` when set, as it is.
+- Else the full name is the release name alone when it contains the name, for example release `burnlink` and name `burnlink`.
+- Else the full name is `<release>-<name>`.
+- Release `burnlink` with the name `burnlink` renders the Services `burnlink` and `burnlink-metrics`.
+- The contains check is a plain substring test, so `myburnlinkapp` and `prod-burnlink` contain `burnlink`.
 
 ## Helpers
 
@@ -51,9 +62,9 @@ A helper that renders a YAML mapping needs `fromYaml` to turn its output into a 
 
 | Helper | Renders |
 | --- | --- |
-| `ostendorf-govue.name` | The chart name, `app.kubernetes.io/name`. |
-| `ostendorf-govue.fullname` | `<release>-<chart>`, cut at 63 characters. |
-| `ostendorf-govue.metricsServiceName` | `<fullname>-metrics`. |
+| `ostendorf-govue.name` | `nameOverride` or the chart name, `app.kubernetes.io/name`, cut at 63 characters. |
+| `ostendorf-govue.fullname` | `fullnameOverride`, the release name when it contains the name, else `<release>-<name>`. Cut at 63 characters. |
+| `ostendorf-govue.metricsServiceName` | `<fullname>-metrics`, with the full name cut at 55 characters first. |
 | `ostendorf-govue.selectorLabels` | The labels that select the pods, a mapping. |
 | `ostendorf-govue.labels` | The selector labels plus version, chart and manager, a mapping. |
 | `ostendorf-govue.containerPorts` | The container ports `http` and `metrics`, a list. |
@@ -77,6 +88,7 @@ The helpers read the values at the top level of the consuming chart.
 
 | File | Values |
 | --- | --- |
+| `name.values.yaml` | `nameOverride`, `fullnameOverride` |
 | `service.values.yaml` | `service.port`, `probes` |
 | `metrics.values.yaml` | `service.metricsPort`, `metrics.serviceMonitor` |
 | `env.values.yaml` | `logLevel`, `trustedProxies`, `operatorPages`, `operator` |
@@ -86,6 +98,8 @@ The helpers read the values at the top level of the consuming chart.
 
 | Value | Default | Meaning |
 | --- | --- | --- |
+| `nameOverride` | `""` | Replaces the chart name in the full name and in the `app.kubernetes.io/name` label. Empty uses the chart name. |
+| `fullnameOverride` | `""` | The full name as it is, cut at 63 characters. Empty derives it from the release name and the name. |
 | `service.port` | `8080` | The main listener, `ADDR`. Required by the ports, the main Service and the env. |
 | `service.metricsPort` | `9090` | The metrics listener, `METRICS_ADDR`. Required by the ports, the metrics Service and the env. |
 | `probes.liveness.*` | see file | Fields of the liveness probe. The path and the port are fixed. |
@@ -224,6 +238,13 @@ The test chart renders the same with no egress target, see `networkpolicy.yaml` 
 ## Upgrade notes
 
 - Below 1.0.0 a breaking change of a helper bumps the minor version. Pin the dependency to a minor.
+- Breaking: the full name follows `helm create`. A release named like the name now renders the name alone.
+  Release `<chart>` rendered `<chart>-<chart>` and renders `<chart>` now. So do the Service names `<fullname>` and `<fullname>-metrics`.
+  Renaming a Service replaces it on upgrade. Check anything that addresses the old name.
+- A consumer that sets neither override and uses a release name without the chart name renders as before.
+- Copy `name.values.yaml` and `name.schema.json` into the consuming chart.
+  The helpers read `nameOverride` and `fullnameOverride` at the top level.
+  Without the keys the helpers behave as with empty values.
 - A chart that moves to this library renames its metrics port to `metrics` on 9090 and sets `METRICS_ADDR=:9090`.
 
 ## Uninstall
