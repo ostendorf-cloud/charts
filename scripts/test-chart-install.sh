@@ -91,7 +91,15 @@ install_release() {
   fi
 
   # The pod the policy selects has to exist and run, or the policy applies to nothing.
-  policy="${release}-${name}"
+  # The name of the policy follows the chart, so it is read from the cluster by the instance label.
+  local policies
+  policies="$(kubectl --namespace "$namespace" get networkpolicy \
+    --selector "app.kubernetes.io/instance=${release}" --output name)"
+  if [[ -z $policies || $policies == *$'\n'* ]]; then
+    echo "release ${release} has $(grep -c . <<<"$policies" || true) networkpolicies with the label app.kubernetes.io/instance=${release}, want 1" >&2
+    return 1
+  fi
+  policy="${policies#*/}"
   local selector
   selector="$(kubectl --namespace "$namespace" get networkpolicy "$policy" \
     --output "go-template={{range \$k, \$v := .spec.podSelector.matchLabels}}{{\$k}}={{\$v}},{{end}}")"
