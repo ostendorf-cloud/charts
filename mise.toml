@@ -7,7 +7,7 @@ yamllint = "1"
 markdownlint-cli2 = "0.24.2"
 gitleaks = "8"
 # The helm-unittest plugin and the chart renders run on this Helm version.
-helm = "4.3.2"
+helm = "4.3.3"
 kubeconform = "0.8.0"
 # kind and kubectl serve test:chart-install, a CI only target that needs a container engine.
 # Pinned to the patch, so the node image kind starts and the kubectl skew move deliberately.
