@@ -16,6 +16,8 @@
       "additionalProperties": false
     },
     "resources": { "type": "object" },
+    "nameOverride": { "type": "string" },
+    "fullnameOverride": { "type": "string" },
     "service": {
       "type": "object",
       "properties": {
