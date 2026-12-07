@@ -1,0 +1,21 @@
+{{- /*
+Copyright 2026 Simon Ostendorf
+SPDX-License-Identifier: Apache-2.0
+*/ -}}
+{{- /*
+The route of the application and the redirect route of its old names, from the
+library ostendorf-http-route. Off by default. The name, the Service and the
+port default to the fullname and servicePort, so the route reaches the
+Service of this chart.
+*/ -}}
+{{- if .Values.route.enabled }}
+{{- $route := omit .Values.route "enabled" "name" }}
+{{- $_ := set $route "service" (.Values.route.service | default (include "web-app.fullname" .)) }}
+{{- $_ := set $route "port" (.Values.route.port | default (.Values.servicePort | int)) }}
+{{- $name := .Values.route.name | default (include "web-app.fullname" .) }}
+{{ include "ostendorf-http-route.httproute" (dict "name" $name "namespace" .Release.Namespace "route" $route) }}
+{{- with include "ostendorf-http-route.redirect" (dict "name" $name "namespace" .Release.Namespace "route" $route) | trim }}
+---
+{{ . }}
+{{- end }}
+{{- end }}
