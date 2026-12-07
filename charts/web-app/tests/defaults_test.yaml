@@ -1,0 +1,315 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# The standard values of a chart from helm create. Their defaults change no render, which the
+# suites web-app and mealie pin. These cases pin what each one does when set.
+suite: standard values
+templates:
+  - deployment.yaml
+  - service.yaml
+  - configmap.yaml
+  - externalsecrets.yaml
+  - poddisruptionbudget.yaml
+  - service-monitor.yaml
+  - volume-claims.yaml
+  - networkpolicy.yaml
+  - httproute.yaml
+release:
+  name: app
+  namespace: apps
+set:
+  image: registry.example/app:1
+  containerPort: 8080
+tests:
+  - it: names every object after the release by default
+    asserts:
+      - equal:
+          path: metadata.name
+          value: app
+        template: deployment.yaml
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: app
+            app.kubernetes.io/instance: app
+        template: service.yaml
+
+  - it: sets the name label, selector and container name from nameOverride but no object name
+    set:
+      nameOverride: shop
+      volumeClaims:
+        - name: data
+          mountPath: /data
+          storageClass: longhorn
+          size: 1Gi
+    asserts:
+      - equal:
+          path: metadata.name
+          value: app
+        template: deployment.yaml
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: shop
+            app.kubernetes.io/instance: app
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].name
+          value: shop
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: app
+        template: service.yaml
+      - equal:
+          path: metadata.name
+          value: app-data
+        template: volume-claims.yaml
+
+  - it: names every object after fullnameOverride and keeps the labels
+    set:
+      fullnameOverride: shop
+      replicas: 2
+      realIp:
+        trustedCidrs: [10.0.0.0/8]
+      metrics:
+        enabled: true
+      imagePullSecret:
+        store: harbor
+        key: robots/app
+      secretEnv:
+        store: openbao
+        variables:
+          - name: TOKEN
+            key: app
+            property: token
+      volumeClaims:
+        - name: data
+          mountPath: /data
+          storageClass: longhorn
+          size: 1Gi
+      route:
+        enabled: true
+        hostnames:
+          - name: shop.example.org
+    asserts:
+      - equal:
+          path: metadata.name
+          value: shop
+        template: deployment.yaml
+      - equal:
+          path: metadata.labels
+          value:
+            app.kubernetes.io/name: app
+            app.kubernetes.io/instance: app
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: shop
+        template: service.yaml
+      - equal:
+          path: metadata.name
+          value: shop
+        template: poddisruptionbudget.yaml
+      - equal:
+          path: metadata.name
+          value: shop
+        template: service-monitor.yaml
+      - equal:
+          path: metadata.name
+          value: shop
+        template: networkpolicy.yaml
+      - equal:
+          path: metadata.name
+          value: shop-real-ip
+        template: configmap.yaml
+      - equal:
+          path: metadata.name
+          value: shop-data
+        template: volume-claims.yaml
+      - equal:
+          path: metadata.name
+          value: shop-env
+        template: externalsecrets.yaml
+        documentIndex: 0
+      - equal:
+          path: metadata.name
+          value: shop-pull
+        template: externalsecrets.yaml
+        documentIndex: 1
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: shop-pull
+        template: deployment.yaml
+      - equal:
+          path: spec.template.spec.containers[0].envFrom[0].secretRef.name
+          value: shop-env
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: data
+            persistentVolumeClaim:
+              claimName: shop-data
+        template: deployment.yaml
+      - contains:
+          path: spec.template.spec.volumes
+          content:
+            name: real-ip
+            configMap:
+              name: shop-real-ip
+        template: deployment.yaml
+      - equal:
+          path: metadata.name
+          value: shop
+        template: httproute.yaml
+      - equal:
+          path: spec.rules[0].backendRefs[0].name
+          value: shop
+        template: httproute.yaml
+
+  - it: renders none of the scheduling, pull secret and extra volume keys by default
+    template: deployment.yaml
+    asserts:
+      - notExists:
+          path: spec.template.spec.nodeSelector
+      - notExists:
+          path: spec.template.spec.tolerations
+      - notExists:
+          path: spec.template.spec.affinity
+      - notExists:
+          path: spec.template.spec.imagePullSecrets
+      - notExists:
+          path: spec.template.spec.volumes
+      - notExists:
+          path: spec.template.spec.containers[0].volumeMounts
+
+  - it: renders nodeSelector, tolerations and affinity as given
+    template: deployment.yaml
+    set:
+      nodeSelector:
+        kubernetes.io/arch: arm64
+      tolerations:
+        - key: dedicated
+          operator: Equal
+          value: apps
+          effect: NoSchedule
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 1
+              preference:
+                matchExpressions:
+                  - key: zone
+                    operator: In
+                    values: [a]
+    asserts:
+      - equal:
+          path: spec.template.spec.nodeSelector
+          value:
+            kubernetes.io/arch: arm64
+      - equal:
+          path: spec.template.spec.tolerations[0].key
+          value: dedicated
+      - equal:
+          path: spec.template.spec.affinity.nodeAffinity.preferredDuringSchedulingIgnoredDuringExecution[0].weight
+          value: 1
+
+  - it: lists imagePullSecrets after the pull Secret of the release
+    template: deployment.yaml
+    set:
+      imagePullSecret:
+        store: harbor
+        key: robots/app
+      imagePullSecrets:
+        - name: shared-pull
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: app-pull
+            - name: shared-pull
+
+  - it: renders imagePullSecrets alone
+    template: deployment.yaml
+    set:
+      imagePullSecrets:
+        - name: shared-pull
+    asserts:
+      - equal:
+          path: spec.template.spec.imagePullSecrets
+          value:
+            - name: shared-pull
+
+  - it: adds podLabels to the pod but never replaces the selector labels
+    template: deployment.yaml
+    set:
+      podLabels:
+        team: web
+        app.kubernetes.io/name: other
+        app.kubernetes.io/instance: other
+    asserts:
+      - equal:
+          path: spec.template.metadata.labels
+          value:
+            app.kubernetes.io/name: app
+            app.kubernetes.io/instance: app
+            team: web
+      - equal:
+          path: spec.selector.matchLabels
+          value:
+            app.kubernetes.io/name: app
+            app.kubernetes.io/instance: app
+
+  - it: appends volumes and volumeMounts after the rendered ones
+    template: deployment.yaml
+    set:
+      emptyDirs:
+        - name: tmp
+          mountPath: /tmp
+          sizeLimit: 64Mi
+      volumes:
+        - name: config
+          configMap:
+            name: app-config
+      volumeMounts:
+        - name: config
+          mountPath: /etc/app
+          readOnly: true
+    asserts:
+      - equal:
+          path: spec.template.spec.volumes
+          value:
+            - name: tmp
+              emptyDir:
+                sizeLimit: 64Mi
+            - name: config
+              configMap:
+                name: app-config
+      - equal:
+          path: spec.template.spec.containers[0].volumeMounts
+          value:
+            - name: tmp
+              mountPath: /tmp
+            - name: config
+              mountPath: /etc/app
+              readOnly: true
+
+  - it: renders volumes and volumeMounts alone
+    template: deployment.yaml
+    set:
+      volumes:
+        - name: config
+          configMap:
+            name: app-config
+      volumeMounts:
+        - name: config
+          mountPath: /etc/app
+    asserts:
+      - lengthEqual:
+          path: spec.template.spec.volumes
+          count: 1
+      - lengthEqual:
+          path: spec.template.spec.containers[0].volumeMounts
+          count: 1

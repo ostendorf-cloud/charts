@@ -1,0 +1,64 @@
+# Copyright 2026 Simon Ostendorf
+# SPDX-License-Identifier: Apache-2.0
+
+# Mealie as the chart mealie rendered it: the fixed name label, one replica with
+# Recreate on its data claim <release>-data, the Secret built from OpenBao and
+# the probes on /api/app/about. With networkPolicy.enabled=false the render is
+# the one of the chart mealie, object for object.
+image: registry.example/mealie:1
+nameOverride: mealie
+containerPort: 9000
+servicePort: 9000
+strategy: Recreate
+spreadOverNodes: false
+
+# /api/app/about answers without a session and without the database. The first
+# start migrates the database and seeds the recipe taxonomies, which takes
+# minutes rather than seconds.
+probePath: /api/app/about
+startupProbe:
+  failureThreshold: 60
+  periodSeconds: 10
+livenessProbe:
+  failureThreshold: 5
+
+env:
+  TZ: Europe/Berlin
+  BASE_URL: https://recipes.example.org
+  ALLOW_SIGNUP: false
+  DB_ENGINE: postgres
+  POSTGRES_SERVER: mealie-db-rw
+  POSTGRES_PORT: 5432
+envChecksum: true
+
+existingSecret:
+  name: mealie-secrets
+  checksum: abc123
+
+volumeClaims:
+  - name: data
+    mountPath: /app/data
+    storageClass: longhorn
+    size: 5Gi
+
+# The image writes as a non root user. Without fsGroup the Longhorn volume
+# belongs to root and the first upload fails.
+podSecurityContext:
+  fsGroup: 911
+  seccompProfile:
+    type: RuntimeDefault
+
+# The database cluster of the release, and HTTPS to anywhere for the identity
+# provider and the recipe sites Mealie scrapes.
+networkPolicy:
+  extraEgress:
+    - to:
+        - podSelector:
+            matchLabels:
+              cnpg.io/cluster: mealie-db
+      ports:
+        - protocol: TCP
+          port: 5432
+    - ports:
+        - protocol: TCP
+          port: 443
